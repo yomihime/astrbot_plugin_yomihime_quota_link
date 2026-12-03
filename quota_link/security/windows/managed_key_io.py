@@ -144,7 +144,6 @@ def _pin(path: Path, data_root: Path, *, private_data: bool = True):
     handles: list[fs._Handle] = []
     proofs: list[tuple[fs._Handle, int, str, str]] = []
     try:
-        fs._check_runtime()
         native = _SecurityNative()
         _bindings(native)
         spec, data = fs._parse_root(path), fs._parse_root(data_root)

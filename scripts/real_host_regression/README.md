@@ -1,6 +1,6 @@
 # YQL real AstrBot alert regression
 
-This optional integration test installs the **exact candidate ZIP** through the actual plugin manager of clean official AstrBot 4.29.1 (`dffe922773725e9c178392c423676ad65044748c`). It runs only in a new disposable root, with generated synthetic accounts and no production credentials.
+This optional integration test installs the **exact candidate ZIP** through the plugin manager of an official AstrBot checkout. The runner accepts pinned commits for 4.26.8, 4.28.0, 4.29.1, and 4.30.0. Each run uses a new disposable root and generated synthetic accounts.
 
 ## Run
 

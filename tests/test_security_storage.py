@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +28,23 @@ def no_deployment_key(monkeypatch):
 @pytest.fixture
 def store(tmp_path):
     return SecretStore(tmp_path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory metadata")
+def test_private_directories_with_one_link(tmp_path, store, monkeypatch):
+    real_fstat = os.fstat
+
+    def one_directory_link(fd):
+        info = real_fstat(fd)
+        if stat.S_ISDIR(info.st_mode):
+            fields = list(info)
+            fields[stat.ST_NLINK] = 1
+            return os.stat_result(fields)
+        return info
+
+    monkeypatch.setattr(os, "fstat", one_directory_link)
+    ref = store.put(b"synthetic")
+    assert SecretStore(tmp_path).get(ref) == b"synthetic"
 
 
 def test_encrypted_roundtrip_and_restart(tmp_path, store):

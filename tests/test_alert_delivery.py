@@ -334,8 +334,16 @@ async def test_ui_language_change_does_not_bypass_permissions_or_routing(change)
 
 
 @run_async
-async def test_target_host_model_and_resolved_persona_never_attach_history():
+@pytest.mark.parametrize("legacy_provider_settings", [False, True])
+async def test_target_host_model_and_resolved_persona_never_attach_history(
+    legacy_provider_settings,
+):
     context = FakeContext(text=PERSONA_TEMPLATE)
+    if legacy_provider_settings:
+        context.config.pop("agent_runner")
+        context.config["provider_settings"].update(
+            agent_runner_type="local", default_personality="gentle"
+        )
     result = await delivery(context).deliver(
         BalanceAlertTarget("custom:FriendMessage:123"),
         (fact(),),
@@ -361,7 +369,7 @@ async def test_target_host_model_and_resolved_persona_never_attach_history():
                 "umo": "custom:FriendMessage:123",
                 "conversation_persona_id": "gentle",
                 "platform_name": "aiocqhttp",
-                "provider_settings": {"enable": True},
+                "provider_settings": context.config["provider_settings"],
             }
         ]
         * 3
@@ -375,6 +383,60 @@ async def test_target_host_model_and_resolved_persona_never_attach_history():
     assert context.sent[0][1][1] == (
         "温馨提醒，Synthetic account的余额是-8.25 CNY，请抽空看看吧。"
     )
+
+
+@run_async
+@pytest.mark.parametrize("change_route", [False, True])
+async def test_effective_430_model_and_persona_for_background_target(change_route):
+    target = BalanceAlertTarget("custom:FriendMessage:123")
+    context = FakeContext(text=PERSONA_TEMPLATE)
+    agent_config = {
+        "model": {"provider_id": "session-model"},
+        "persona": {"persona_id": "session-persona"},
+    }
+    context.config = {
+        "provider_settings": {"enable": True},
+        "agent": {"runtime": "astrbot", "config": agent_config},
+    }
+    del context.conversation_manager
+    examples = [{"role": "user", "content": "Example question"}]
+
+    async def resolve(*, umo, platform_name):
+        assert umo == target.umo and platform_name == "aiocqhttp"
+        return (
+            agent_config["persona"]["persona_id"],
+            {"prompt": "Session persona prompt", "_begin_dialogs_processed": examples},
+            False,
+        )
+
+    async def model(umo):
+        assert umo == target.umo
+        return agent_config["model"]["provider_id"]
+
+    generate = context.llm_generate
+
+    async def generate_and_maybe_change_route(**kwargs):
+        response = await generate(**kwargs)
+        if change_route:
+            agent_config["model"]["provider_id"] = "changed-model"
+            agent_config["persona"]["persona_id"] = "changed-persona"
+        return response
+
+    context.persona_manager.resolve_selected_persona = resolve
+    context.get_current_chat_provider_id = model
+    context.llm_generate = generate_and_maybe_change_route
+    result = await delivery(context).deliver(
+        target, (fact(),), BalanceAlertLLM(), active=lambda: True, reserve=lambda: True
+    )
+    assert result.status == "submitted"
+    assert result.reason_code == ("fixed_hint" if change_route else "")
+    assert context.config_reads and set(context.config_reads) == {target.umo}
+    assert len(context.prompts) == 1
+    request = context.prompts[0]
+    assert request["chat_provider_id"] == "session-model"
+    assert request["system_prompt"] == "Session persona prompt"
+    assert request["contexts"] == examples
+    assert request.get("tools") is None
 
 
 @run_async
@@ -654,6 +716,18 @@ def test_extreme_decimal_formatting_is_exact_and_bounded():
         {
             "provider_settings": {"enable": True},
             "agent_runner": {"runner_type": "coze"},
+        },
+        {
+            "provider_settings": {"enable": False},
+            "agent": {"runtime": "astrbot"},
+        },
+        {
+            "provider_settings": {"enable": True},
+            "agent": {"runtime": "dify"},
+            "agent_runner": {"runner_type": "local"},
+        },
+        {
+            "provider_settings": {"enable": True, "agent_runner_type": "dify"},
         },
         {"provider_settings": {"enable": True}},
     ],

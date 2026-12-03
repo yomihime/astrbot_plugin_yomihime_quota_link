@@ -6,6 +6,7 @@ import asyncio
 import re
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star, register
 
 from .quota_link.alert_commands import AlertCommands
+from .quota_link.alert_config import OFFICIAL_ADAPTERS, official_recipient
 from .quota_link.cache import BalanceCache
 from .quota_link.cards import (
     build_help_card,
@@ -49,9 +51,55 @@ from .quota_link.tool_facts import (
 )
 
 
-async def _alert_session_enabled(umo):
+def _alert_session_is_unblocked(context, umo):
+    config = context.get_config(umo=umo)
+    entries = config["platform_settings"].get("id_blacklist") or []
+    if not isinstance(entries, list):
+        return None
+    blocked = {str(item).strip() for item in entries} - {""}
+    if umo in blocked:
+        return False
+    platform_id, kind, session_id = umo.split(":", 2)
+    if kind == "FriendMessage" or not blocked:
+        return True
+    if session_id in blocked:
+        return False
+    if kind == "GroupMessage":
+        adapter = context.get_platform_inst(platform_id)
+        name = adapter.meta().name
+        if name in OFFICIAL_ADAPTERS:
+            return official_recipient(kind, session_id) not in blocked
+        if name in {"aiocqhttp", "slack"}:
+            return session_id.rsplit("_", 1)[-1] not in blocked
+        if name == "discord":
+            # The Discord adapter sends to the channel component of an isolated
+            # session; ordinary channel IDs are also the host group IDs.
+            parts = session_id.split("_")
+            group_id = parts[1] if len(parts) > 1 else parts[0]
+            return group_id not in blocked
+        if name in {"dingtalk", "lark", "telegram"}:
+            # These adapters use the unmodified group ID as the session ID,
+            # including the #thread suffix for Telegram topics.
+            return True
+    # Other adapters can have independent group and session identifiers. Full
+    # UMOs can be checked directly, but a bare group ID requires adapter data.
+    return (
+        all(
+            re.fullmatch(r"[^:]+:(?:Friend|Group|Other)Message:.+", item) is not None
+            for item in blocked
+        )
+        or None
+    )
+
+
+async def _alert_session_enabled(umo, *, context=None):
     try:
-        from astrbot.core.star.session_llm_manager import SessionServiceManager
+        try:
+            from astrbot.core.star.session_llm_manager import SessionServiceManager
+        except ModuleNotFoundError as exc:
+            if exc.name != "astrbot.core.star.session_llm_manager":
+                raise
+            return _alert_session_is_unblocked(context, umo)
 
         state = await SessionServiceManager.is_session_enabled(umo)
         return state if type(state) is bool else None
@@ -59,9 +107,15 @@ async def _alert_session_enabled(umo):
         return None
 
 
-async def _alert_session_llm_enabled(umo):
+async def _alert_session_llm_enabled(umo, *, context=None):
     try:
-        from astrbot.core.star.session_llm_manager import SessionServiceManager
+        try:
+            from astrbot.core.star.session_llm_manager import SessionServiceManager
+        except ModuleNotFoundError as exc:
+            if exc.name != "astrbot.core.star.session_llm_manager":
+                raise
+            config = context.get_config(umo=umo)
+            return config.get("provider_settings", {}).get("enable") is True
 
         return await SessionServiceManager.is_llm_enabled_for_session(umo) is True
     except Exception:
@@ -83,7 +137,7 @@ def _alert_message_chain(mentions, text):
     "astrbot_plugin_yomihime_quota_link",
     "yomihime",
     "如月怜的额度连结：多平台 AI API 余额 / 用量监控。",
-    "0.4.1",
+    "0.4.2",
 )
 class YomihimeQuotaLink(Star):
     """Monitor balances and usage across AI API providers."""
@@ -263,8 +317,10 @@ class YomihimeQuotaLink(Star):
             delivery=AlertDelivery(
                 self._context,
                 component_factory=_alert_message_chain,
-                session_enabled=_alert_session_enabled,
-                session_llm_enabled=_alert_session_llm_enabled,
+                session_enabled=partial(_alert_session_enabled, context=self._context),
+                session_llm_enabled=partial(
+                    _alert_session_llm_enabled, context=self._context
+                ),
                 locale=lambda: resolve_locale(self.settings.language),
             ),
             is_current=lambda: self._alert_engine is engine and not self._terminated,

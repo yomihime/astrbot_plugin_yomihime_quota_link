@@ -414,23 +414,47 @@ class AlertDelivery:
         except Exception:
             return None
 
-    def _target_llm_settings(self, umo: str) -> tuple[Mapping, str]:
+    def _target_llm_settings(self, umo: str) -> tuple[Mapping, str, str, str]:
         config = self.context.get_config(umo=umo)
         if not isinstance(config, Mapping):
-            return {}, tr("alert.delivery.llm_config_unavailable")
+            return {}, "", "", tr("alert.delivery.llm_config_unavailable")
         provider_settings = config.get("provider_settings", {})
-        runner = config.get("agent_runner", {})
         if (
             not isinstance(provider_settings, Mapping)
             or provider_settings.get("enable", True) is not True
         ):
-            return {}, tr("alert.delivery.llm_off")
-        if not isinstance(runner, Mapping) or runner.get("runner_type") != "local":
-            # local is AstrBot's built-in executor, including cloud models.
+            return {}, "", "", tr("alert.delivery.llm_off")
+        if "agent" in config:
+            runner_key, runtime_key, native_runtime = "agent", "runtime", "astrbot"
+            runner = config.get(runner_key)
+        elif "agent_runner" in config:
+            runner_key, runtime_key, native_runtime = (
+                "agent_runner",
+                "runner_type",
+                "local",
+            )
+            runner = config.get(runner_key)
+        else:
+            runner_key, runtime_key, native_runtime = (
+                "provider_settings",
+                "agent_runner_type",
+                "local",
+            )
+            # Up to AstrBot 4.27, provider settings also carry unrelated keys.
+            # Fingerprint only the selected runner and routing fields.
+            runner = {
+                key: provider_settings.get(key)
+                for key in (runtime_key, "default_provider_id", "default_personality")
+            }
+        if not isinstance(runner, Mapping) or runner.get(runtime_key) != native_runtime:
+            # The built-in executor can use cloud models.
             # Other executors select remote applications, not a chat Provider;
             # get_current_chat_provider_id would fall back to an unrelated one.
-            return {}, tr("alert.delivery.llm_nonlocal")
-        return provider_settings, ""
+            return {}, "", "", tr("alert.delivery.llm_nonlocal")
+        runner_signature = hashlib.sha256(
+            json.dumps(runner, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+        return provider_settings, runner_key, runner_signature, ""
 
     async def _conversation_persona_id(
         self, manager: Any, umo: str, conversation_id: str, active: Callable[[], bool]
@@ -467,7 +491,9 @@ class AlertDelivery:
         self, target: Any, active: Callable[[], bool], *, final: bool = False
     ) -> tuple[tuple | None, _PersonaInput | str, str]:
         """Read host routing only, preserving exact UMO and host persona priority."""
-        provider_settings, note = self._target_llm_settings(target.umo)
+        provider_settings, runner_key, runner_signature, note = (
+            self._target_llm_settings(target.umo)
+        )
         if note:
             return None, "", note
         # Final mode places permission awaits before the routing reads. There
@@ -487,40 +513,36 @@ class AlertDelivery:
         if not isinstance(provider_id, str) or not provider_id.strip():
             return None, "", tr("alert.delivery.llm_model_unavailable")
         model_signature = self._model_signature(provider_id)
-        runner_signature = hashlib.sha256(
-            json.dumps(
-                self.context.get_config(umo=target.umo).get("agent_runner"),
-                sort_keys=True,
-                ensure_ascii=False,
-            ).encode()
-        ).hexdigest()
-        manager = self.context.conversation_manager
-        conversation_id = await manager.get_curr_conversation_id(target.umo)
-        if not self._alive(active):
-            return None, "", ""
-        conversation_persona_id = None
-        if conversation_id:
-            conversation_persona_id = await self._conversation_persona_id(
-                manager, target.umo, conversation_id, active
-            )
+        conversation_id = conversation_persona_id = forced_id = None
+        if runner_key != "agent":
+            manager = self.context.conversation_manager
+            conversation_id = await manager.get_curr_conversation_id(target.umo)
             if not self._alive(active):
                 return None, "", ""
+            if conversation_id:
+                conversation_persona_id = await self._conversation_persona_id(
+                    manager, target.umo, conversation_id, active
+                )
+                if not self._alive(active):
+                    return None, "", ""
         if not self.validate_target(target) or not self._alive(active):
             return None, "", ""
         platform_name = (
             self.context.get_platform_inst(target.umo.split(":", 2)[0]).meta().name
         )
-        (
-            selected_id,
-            persona,
-            forced_id,
-            webchat_special,
-        ) = await self.context.persona_manager.resolve_selected_persona(
-            umo=target.umo,
-            conversation_persona_id=conversation_persona_id,
-            platform_name=platform_name,
-            provider_settings=provider_settings,
-        )
+        resolver = self.context.persona_manager.resolve_selected_persona
+        if runner_key == "agent":
+            # 4.30's resolver reads the profile and target UMO overrides itself.
+            selected_id, persona, webchat_special = await resolver(
+                umo=target.umo, platform_name=platform_name
+            )
+        else:
+            selected_id, persona, forced_id, webchat_special = await resolver(
+                umo=target.umo,
+                conversation_persona_id=conversation_persona_id,
+                platform_name=platform_name,
+                provider_settings=provider_settings,
+            )
         if not self._alive(active):
             return None, "", ""
         if webchat_special:
@@ -547,9 +569,6 @@ class AlertDelivery:
                 return None, "", tr("alert.delivery.llm_persona_unavailable")
         else:
             return None, "", tr("alert.delivery.llm_persona_unavailable")
-        _, note = self._target_llm_settings(target.umo)
-        if note:
-            return None, "", note
         if not final:
             if not await self._session_allows(
                 self.session_llm_enabled, target.umo, active
@@ -561,6 +580,11 @@ class AlertDelivery:
                 return None, "", tr("alert.delivery.llm_not_called")
         if not self._alive(active):
             return None, "", ""
+        _, current_key, current_runner, note = self._target_llm_settings(target.umo)
+        if note:
+            return None, "", note
+        if (current_key, current_runner) != (runner_key, runner_signature):
+            return None, "", tr("alert.delivery.llm_changed")
         # Fingerprint contains no account credentials, history or raw persona
         # text, and remains local to this attempt (never persisted or logged).
         signature = (
@@ -575,7 +599,7 @@ class AlertDelivery:
                     [full_prompt, examples], ensure_ascii=False, sort_keys=True
                 ).encode()
             ).hexdigest(),
-            runner_signature,
+            (runner_key, runner_signature),
             model_signature,
         )
         return signature, _PersonaInput(full_prompt, examples), ""
@@ -738,7 +762,14 @@ class AlertDelivery:
                     )
                 if notice:
                     try:
-                        _, latest_note = self._target_llm_settings(target.umo)
+                        _, runner_key, runner_signature, latest_note = (
+                            self._target_llm_settings(target.umo)
+                        )
+                        if (
+                            not latest_note
+                            and (runner_key, runner_signature) != signature[-2]
+                        ):
+                            latest_note = tr("alert.delivery.llm_changed")
                     except Exception:
                         latest_note = tr("alert.delivery.llm_config_unavailable")
                     if latest_note:

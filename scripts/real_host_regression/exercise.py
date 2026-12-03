@@ -99,14 +99,11 @@ async def exercise(*, host, plugin, client, web, result, root, headers, plugin_n
             # request schema and never inspect accounts or their balances.
             import re
 
-            tokens = re.findall(r"<yql\.(?:\d+\.)?account>", kwargs["prompt"])
-            paragraphs = []
-            for token in dict.fromkeys(tokens):
-                prefix = token[: -len("account>")]
-                paragraphs.append(
-                    f"{token}的{prefix}metric>现在是{prefix}balance>，"
-                    f"已达到或低于提醒线{prefix}threshold>，记得留意一下呀。"
-                )
+            indexes = re.findall(r"<yql\.(\d+)\.name>", kwargs["prompt"])
+            paragraphs = [
+                f"<yql.{index}.name>当前余额为<yql.{index}.balance>，记得留意一下呀。"
+                for index in indexes
+            ]
             return LLMResponse(
                 role="assistant",
                 completion_text=natural_hint + "\n\n" + "\n\n".join(paragraphs),
@@ -124,6 +121,30 @@ async def exercise(*, host, plugin, client, web, result, root, headers, plugin_n
     )
 
     async def configure_session(umo, enabled=True):
+        if result["host_version"] == "4.30.0":
+            from astrbot.core.session_overrides import update_overrides
+
+            await update_overrides(
+                umo,
+                {
+                    "agent.config.model.provider_id": "yql-offline-model",
+                    "agent.config.persona.persona_id": "offline-persona",
+                    "platform_settings.id_blacklist": None if enabled else [umo],
+                },
+            )
+            effective = host.star_context.get_config(umo=umo)
+            assert (
+                umo not in effective["platform_settings"]["id_blacklist"]
+            ) == enabled
+            assert (
+                effective["agent"]["config"]["persona"]["persona_id"]
+                == "offline-persona"
+            )
+            assert (
+                await host.star_context.get_current_chat_provider_id(umo)
+                == "yql-offline-model"
+            )
+            return
         await sp.put_async(
             scope="umo",
             scope_id=umo,
@@ -139,6 +160,16 @@ async def exercise(*, host, plugin, client, web, result, root, headers, plugin_n
 
     target_umo = "yql-offline-onebot:GroupMessage:10002"
     await configure_session(target_umo)
+    if result["host_version"] != "4.30.0":
+        # Older hosts support selecting a persona on the active conversation.
+        await host.star_context.conversation_manager.new_conversation(
+            target_umo,
+            persona_id="offline-persona",
+            content=[{"role": "user", "content": "Synthetic private history"}],
+        )
+        await sp.put_async(
+            scope="umo", scope_id=target_umo, key="session_service_config", value={}
+        )
     main_module = sys.modules[type(plugin).__module__]
     original_init = main_module.HttpProviderClient.__init__
     amounts = {"ds": "100", "new": "100", "multi": "8", "mnd": "7.45", "ali": "5.05"}
@@ -592,6 +623,7 @@ async def exercise(*, host, plugin, client, web, result, root, headers, plugin_n
                     "synthetic-ds",
                     "synthetic-ali",
                     "synthetic-mnd",
+                    "Synthetic private history",
                     "Synthetic ali",
                     "5.05",
                     "7.45",

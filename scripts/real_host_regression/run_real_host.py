@@ -19,7 +19,7 @@ parser.add_argument(
     "--host-source",
     default=os.environ.get("QUOTA_TEST_ASTRBOT_SOURCE"),
     type=Path,
-    help="Official AstrBot checkout root (v4.29.1)",
+    help="Official AstrBot checkout root at one of the tested commits",
 )
 parser.add_argument(
     "--plugin-zip", default=os.environ.get("QUOTA_TEST_PLUGIN_ZIP"), type=Path
@@ -35,7 +35,10 @@ parser.add_argument(
     type=Path,
     default=os.environ.get("QUOTA_TEST_FONT"),
 )
+parser.add_argument("--port", type=int, default=19366, help="Loopback Dashboard port")
 args = parser.parse_args()
+if not 1 <= args.port <= 65535:
+    parser.error("--port must be between 1 and 65535")
 if not all((args.host_source, args.plugin_zip, args.work_root, args.font)):
     parser.error(
         "Set QUOTA_TEST_ASTRBOT_SOURCE, QUOTA_TEST_PLUGIN_ZIP, QUOTA_TEST_WORK_ROOT, and QUOTA_TEST_FONT (or their CLI equivalents)"
@@ -64,10 +67,14 @@ import subprocess
 host_commit = subprocess.check_output(
     ["git", "-C", str(host_source), "rev-parse", "HEAD"], text=True
 ).strip()
-if host_commit != "dffe922773725e9c178392c423676ad65044748c":
-    parser.error(
-        "Expected official v4.29.1 commit dffe922773725e9c178392c423676ad65044748c"
-    )
+host_versions = {
+    "60c9e68d50dc9b9ed58503f21a0b77a8d0bd2159": "4.26.8",
+    "a412146401426c0cdff8bbefb8627a03da519da8": "4.28.0",
+    "dffe922773725e9c178392c423676ad65044748c": "4.29.1",
+    "b6dfe22bc16042b224f9ca7ea953f822ac949340": "4.30.0",
+}
+if host_commit not in host_versions:
+    parser.error(f"Use a pinned official release: {', '.join(host_versions.values())}")
 if subprocess.check_output(
     ["git", "-C", str(host_source), "status", "--porcelain", "--untracked-files=no"],
     text=True,
@@ -98,7 +105,7 @@ for line in requirements_text.splitlines():
         )
     if installed_version not in requirement.specifier:
         parser.error(f"Preinstall required version before offline smoke: {requirement}")
-root.mkdir(parents=True, exist_ok=False)
+root.mkdir(mode=0o700, parents=True, exist_ok=False)
 root = root.resolve()
 sys.path[:0] = [str(root), str(host_source)]
 os.chdir(root)
@@ -202,12 +209,16 @@ async def main():
     target = root / "data/plugin_data" / NAME / "resources/fonts" / font.name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(font, target)
+    # The upstream CLI normally prepares these before starting the lifecycle.
+    for directory in ("plugins", "config"):
+        (root / "data" / directory).mkdir(exist_ok=True)
     host = AstrBotCoreLifecycle(LogBroker(), db_helper)
     await host.initialize()
     core_task = asyncio.create_task(host.start())
+    await asyncio.sleep(0)
     result = {
         "host_commit": host_commit,
-        "host_version": "4.29.1",
+        "host_version": host_versions[host_commit],
         "zip_sha256": hashlib.sha256(plugin_zip.read_bytes()).hexdigest(),
         "phases": {},
         "packages": {
@@ -232,24 +243,24 @@ async def main():
         result["scheduler_running"] = True
         dashboard = AstrBotDashboard(host, db_helper, host.dashboard_shutdown_event)
         token = dashboard.asgi_app.state.services.auth.generate_jwt("isolated-admin")
+        address = f"127.0.0.1:{args.port}"
+        origin = f"http://{address}"
         headers = {
             "Authorization": "Bearer " + token,
-            "Origin": "http://127.0.0.1:19366",
+            "Origin": origin,
         }
         from hypercorn.asyncio import serve
         from hypercorn.config import Config
 
         config = Config()
-        config.bind = ["127.0.0.1:19366"]
+        config.bind = [address]
         config.accesslog = None
         shutdown = asyncio.Event()
         server = asyncio.create_task(
             serve(dashboard.asgi_app, config, shutdown_trigger=shutdown.wait)
         )
         await asyncio.sleep(1)
-        async with httpx.AsyncClient(
-            base_url="http://127.0.0.1:19366", trust_env=False
-        ) as client:
+        async with httpx.AsyncClient(base_url=origin, trust_env=False) as client:
             base = "/api/v1/plugins/extensions/" + NAME + "/admin/"
 
             async def web(operation, body=None, code=200):

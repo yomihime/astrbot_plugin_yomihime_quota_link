@@ -19,7 +19,9 @@
 
 备份必须同时保留配置、密文以及对应密钥/外部密钥来源，并保护备份访问权限。仅恢复配置或仅恢复密文不能恢复凭据。当前不提供主密钥重置/轮换按钮；丢失后应先恢复匹配备份，不要删除密钥文件试图“修复”。
 
-POSIX 新目录 0700、新文件 0600，拒绝不安全已有目录权限、链接、特殊文件及硬链接。程序不修复现有权限、不改变用户机器 ACL。Windows 保留 Game Link 的 native handle/no-reparse/ACL 实现与资格 gate：本地 NTFS，Windows build 26200/26300，x64 CPython 3.12.10、3.12.14 或 3.13.9（GIL enabled）。不满足条件或原有目录 ACL 不安全即拒绝安全存储。Linux 上的合成 Windows ACL 测试不是原生 Windows I/O 实测，也不声称支持所有 Windows/Python 组合。
+POSIX 后端以宿主进程的有效 UID 检查数据目录的所有者与权限，以打开的目录描述符核验路径身份。私有子目录创建为 0700，文件创建为 0600，凭据文件必须只有一个硬链接。容器挂载卷应提供相应的权限、原子替换和持久化语义。
+
+Windows 后端使用本地 NTFS 的卷与文件 ID、原生句柄、重解析点检查及 ACL 验证。启动时按实际 Win32 函数和 ctypes 布局判断可用性，Windows 构建号、Python 补丁版本和处理器型号均不参与筛选。数据目录或祖先允许非受信用户替换路径、文件系统无法提供所需身份信息时，插件会报告存储不可用。既有文件权限由部署者管理。
 
 ## 管理边界
 
@@ -50,7 +52,7 @@ POSIX 新目录 0700、新文件 0600，拒绝不安全已有目录权限、链�
 - `adapters/astrbot/web_admin.py`、`admin_pages.py`：移植宿主 verifier 与请求 fence 逻辑。
 - `pages/frontend/src/ui/*`、shell/tokens/confirmation：复用 Oil Vue/Naive UI 组件和视觉语言，Quota 页面仅承载额度配置。
 
-宿主验证基准：[AstrBot 4.29.1 / dffe922773725e9c178392c423676ad65044748c](https://github.com/AstrBotDevs/AstrBot/tree/dffe922773725e9c178392c423676ad65044748c)。安装要求为 AstrBot 4.29.1 或更新版本；当前验证基准为 4.29.1，后续版本按兼容回归验证。契约变化时拒绝访问，不使用不安全兼容降级。测试包含固定版本宿主源码的 verifier、中间件、插件 API 调度及配置 normalization 契约，以及从候选 ZIP 导入插件的合成预警完整链。
+插件依赖原生插件页面、路由注册和可验证的 Dashboard 会话。无法核实会话时管理请求会被拒绝。管理页测试以固定宿主源码验证 verifier、中间件、插件 API 调度和配置规范化，另有从候选 ZIP 导入插件的合成预警回归。[Dashboard 回归基准](https://github.com/AstrBotDevs/AstrBot/tree/dffe922773725e9c178392c423676ad65044748c)
 
 原生 Windows I/O 已在隔离合成目录执行离线全量回归，覆盖安全存储与原生拒绝路径。测试目录及祖先仍须通过正常所有者与权限检查；目录不受信时记录环境失败，使用符合条件的新测试目录复验，不修改现有 ACL 或放宽安全判断。字体、SDK 固定哈希与 Windows 夹具准备见 [开发指南](../CONTRIBUTING.md)。
 
