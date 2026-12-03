@@ -76,7 +76,11 @@ class PrivateFiles:
                 not stat.S_ISDIR(info.st_mode)
                 or info.st_uid != os.geteuid()
                 or info.st_mode & 0o077
-                or info.st_nlink < 2
+                # Directory link counts vary across filesystems (e.g. Btrfs).
+                # Verify the opened directory is still its parent's named entry.
+                or not os.path.samestat(
+                    info, os.stat(self.directory, dir_fd=parent, follow_symlinks=False)
+                )
             ):
                 raise ManagedKeyFileError()
             if create:

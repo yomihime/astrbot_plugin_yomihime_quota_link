@@ -37,6 +37,95 @@ def test_session_callback_preserves_disabled_vs_unavailable(
     assert actual is (state if type(state) is bool else None)
 
 
+def test_effective_session_configuration_without_legacy_manager(
+    entrypoint, monkeypatch
+):
+    module = importlib.import_module(entrypoint.__module__)
+    monkeypatch.setitem(sys.modules, "astrbot.core.star.session_llm_manager", None)
+    group = "synthetic:GroupMessage:999_123"
+    config = {
+        "platform_settings": {"id_blacklist": ["123"]},
+        "provider_settings": {"enable": False},
+    }
+    context = SimpleNamespace(
+        get_config=lambda *, umo: config,
+        get_platform_inst=lambda platform_id: SimpleNamespace(
+            meta=lambda: SimpleNamespace(name="aiocqhttp")
+        ),
+    )
+    assert asyncio.run(module._alert_session_enabled(group, context=context)) is False
+    assert (
+        asyncio.run(module._alert_session_llm_enabled(group, context=context)) is False
+    )
+    config["platform_settings"]["id_blacklist"] = []
+    config["provider_settings"]["enable"] = True
+    assert asyncio.run(module._alert_session_enabled(group, context=context)) is True
+    assert (
+        asyncio.run(module._alert_session_llm_enabled(group, context=context)) is True
+    )
+
+
+@pytest.mark.parametrize(
+    ("adapter", "session", "blocked_group"),
+    [
+        ("aiocqhttp", "999_123", "123"),
+        ("qq_official", "sender_GroupOpenID", "GroupOpenID"),
+        ("qq_official_webhook", "sender_GroupOpenID", "GroupOpenID"),
+        ("slack", "U012_C123", "C123"),
+        ("discord", "999_123", "123"),
+        ("dingtalk", "cid_123", "cid_123"),
+        ("lark", "oc_123", "oc_123"),
+        ("telegram", "-100123#456", "-100123#456"),
+    ],
+)
+def test_modern_group_blacklist_matches_host_adapter_session(
+    entrypoint, monkeypatch, adapter, session, blocked_group
+):
+    module = importlib.import_module(entrypoint.__module__)
+    monkeypatch.setitem(sys.modules, "astrbot.core.star.session_llm_manager", None)
+    target = f"synthetic:GroupMessage:{session}"
+    unrelated = ["unrelated-bare-id", "elsewhere:GroupMessage:123"]
+    blocked = unrelated.copy()
+
+    def get_config(*, umo):
+        assert umo == target
+        return {"platform_settings": {"id_blacklist": blocked}}
+
+    def get_platform_inst(platform_id):
+        assert platform_id == "synthetic"
+        return SimpleNamespace(meta=lambda: SimpleNamespace(name=adapter))
+
+    context = SimpleNamespace(
+        get_config=get_config, get_platform_inst=get_platform_inst
+    )
+    assert asyncio.run(module._alert_session_enabled(target, context=context)) is True
+    blocked.append(blocked_group)
+    assert asyncio.run(module._alert_session_enabled(target, context=context)) is False
+    blocked[:] = [target]
+    assert asyncio.run(module._alert_session_enabled(target, context=context)) is False
+
+
+def test_modern_group_blacklist_retains_unknown_for_unmapped_adapters(
+    entrypoint, monkeypatch
+):
+    module = importlib.import_module(entrypoint.__module__)
+    monkeypatch.setitem(sys.modules, "astrbot.core.star.session_llm_manager", None)
+    context = SimpleNamespace(
+        get_config=lambda *, umo: {"platform_settings": {"id_blacklist": ["123"]}},
+        get_platform_inst=lambda platform_id: SimpleNamespace(
+            meta=lambda: SimpleNamespace(name="external")
+        ),
+    )
+    assert (
+        asyncio.run(
+            module._alert_session_enabled(
+                "synthetic:GroupMessage:channel", context=context
+            )
+        )
+        is None
+    )
+
+
 async def collect(iterator):
     return [item async for item in iterator]
 

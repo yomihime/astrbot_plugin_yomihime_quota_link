@@ -10,6 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  windows-storage:
+    name: Windows native storage / Python 3.12.12
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install uv
+      - name: Exercise native storage and configuration migration
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:USERPROFILE ("yql-storage-" + [guid]::NewGuid())
+          uv run --no-project --python 3.12.12 --with-requirements requirements.txt --with pytest python -m pytest -q tests/test_security_windows_acl.py tests/test_security_storage.py tests/test_host_config_migration.py --basetemp $scratch
+
   frontend:
     name: Frontend and packaged build
     runs-on: ubuntu-latest
@@ -44,14 +61,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: minimum
-            dependencies: Pillow==10.0.0 httpx==0.28.0 cryptography==46.0.3
+          - name: pillow-10
+            dependencies: Pillow==10.0.0 httpx==0.28.0 cryptography==44.0.3
             constraints: ""
           - name: pillow-12
             dependencies: Pillow==12.3.0
             constraints: ""
           - name: host-pillow-13
-            dependencies: Pillow==13.0.0
+            dependencies: ""
             constraints: -c tests/fixtures/host-pillow13.txt
     name: Python 3.12 / ${{ matrix.name }}
     env:

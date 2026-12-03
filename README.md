@@ -12,6 +12,10 @@ https://github.com/yomihime/astrbot_plugin_yomihime_quota_link
 
 安装并启用插件后，登录 AstrBot Dashboard，打开本插件的「额度查询」页面。插件设置仅展示管理页面启用开关；账户、供应商、全局超时与查询权限都在插件页面管理。只修改语言时，现有查询缓存和冷却状态会保留。
 
+Windows 安装支持使用本地 NTFS 的原生后端，按实际 Win32 接口、文件身份和 ACL 检查数据目录。Docker Desktop、Compose 和 WSL 中的 Linux 后端按容器或发行版内的 UID 和权限检查。每个插件数据目录供一个 AstrBot 实例写入。详见[存储条件](docs/SECURITY.md)。
+
+**已验证环境**：在 Windows 上用 Python 3.12.12，分别在官方 AstrBot 4.26.8、4.28.0、4.29.1、4.30.0 安装插件并验证管理、查询和预警；另验证了 4.30.0 的 `uv tool` 安装。文件存储还在 Windows Python 3.13.9、3.14.4 和 Debian WSL 中通过了测试。其他环境遇到问题时，欢迎附上 AstrBot、Python、操作系统版本、安装方式和脱敏报错。[反馈兼容性问题](https://github.com/yomihime/astrbot_plugin_yomihime_quota_link/issues)
+
 在插件页面的「全局设置 → 插件语言」中，可选择跟随 AstrBot，或固定为简体中文、繁體中文、日本語、English。默认跟随 AstrBot：管理页使用 Dashboard 传入的语言，WebChat 命令和工具使用当前消息携带的语言。QQ 等未提供语言的会话和普通定时预警回退到简体中文；固定语言后，管理页内容、命令、工具和普通预警使用所选语言。AI 提醒的语言由目标人格及其样例决定。AstrBot 的插件入口标题仍由 Dashboard 的语言决定。
 
 四种语言各使用 `.astrbot-plugin/i18n/` 下的一份 JSON，管理页与 Python 共用其中的 `strings`；缺失文案回退到简体中文。用户自定义的账户名称、单位和标识符保留原值。
@@ -146,7 +150,7 @@ AI 提醒默认开启。同一轮发往同一目标的所有触发账户，一�
 
 发送前在插件数据目录的私有 `alerts.sqlite3` 记录事件和发送占位。成功返回只显示“已提交平台”，**不等于最终送达**。异常/超时/中断后结果未知时不自动重发，显式 retry 也只解除查询认证暂停、不清除未知投递；应由管理员检查平台记录，避免重复打扰。明确未找到平台/未接受发送可在预算冷却后重试。卸载、关闭或配置变更会撤销旧任务的发送资格；已经进入平台传输的请求无法撤回，中断后按结果未知处理，不再启动新的发送。状态库不可用时停止提醒，不降级无状态刷屏。状态文件仅保存事件、时间、账户 ID、单位绑定和目标哈希，不保存金额、凭据或明文收件人。
 
-验证覆盖离线测试与真实 AstrBot 隔离宿主；供应商、模型响应和最终 QQ 网络发送使用测试替身。实际平台送达与原生 Windows I/O 仍需分别验收。默认检查间隔为 15 分钟，预警检查使用原余额接口；请求遵循插件退避和消息预算。
+验证覆盖离线测试、原生 Windows 文件读写及独立运行的官方 AstrBot。集成测试用合成账户、模型响应和 QQ 传输替身验证预警流程；实际平台送达仍需单独验收。默认检查间隔为 15 分钟，预警检查使用原余额接口；请求遵循插件退避和消息预算。
 
 ### DeepSeek
 
@@ -238,7 +242,7 @@ AI 提醒默认开启。同一轮发往同一目标的所有触发账户，一�
 
 ## 开发
 
-本项目面向 Python 3.12+；本版原生插件页与 Dashboard 鉴权契约以 AstrBot 4.29.1（提交 dffe922773725e9c178392c423676ad65044748c）验证，最低版本改为 4.29.1。后续宿主版本按兼容回归验证；宿主契约不匹配时管理路由拒绝访问，不提供自签 JWT 降级。Windows 加密存储仅支持保留自 Game Link 的受限资格矩阵，详见安全文档。用户已在 AstrBot ChatUI 验证 Grsai 账户积分与自然语言工具回复；这不覆盖海外节点或失败响应语义。阿里云 BSS 查询依赖具备 `AliyunBSSReadOnlyAccess` 的 RAM 凭据。
+最低版本 AstrBot 4.26.8 支持只读取会话元数据，插件据此为 AI 预警选择目标会话的人格，并让聊天记录留在宿主。打包资源和 Dashboard 鉴权的离线回归固定使用 AstrBot 4.29.1 源码。用户已在 AstrBot ChatUI 验证 Grsai 账户积分与自然语言工具回复；海外节点及失败响应语义仍待验证。阿里云 BSS 查询依赖具备 `AliyunBSSReadOnlyAccess` 的 RAM 凭据。
 
 提交前可运行：
 
@@ -252,10 +256,10 @@ ruff format --check .
 本地构建需要 Python 3.12+ 和 Node.js 22.12+。先在 pages/frontend 执行 npm ci、npm run typecheck、npm test、npm run build；生成的 pages/00-quota-link 生产资源随插件包提供，不需要目标机器安装 Node.js。构建脚本会检查指定 tag 与 `metadata.yaml` 中的 `version` 完全一致，并生成以 tag 命名的 ZIP；ZIP 根目录直接是插件文件。根目录的 `logo.png` 是 256×256 透明插件图标，也会随包安装。
 
 ```bash
-python scripts/build_plugin.py --tag v0.4.1 --output-dir dist
+python scripts/build_plugin.py --tag v0.4.2 --output-dir dist
 ```
 
-示例产物为 `dist/astrbot_plugin_yomihime_quota_link-v0.4.1.zip`。推送新的 `v*` tag 后，GitHub Actions 会运行代码检查和测试，构建相同的 ZIP，将其上传到该次工作流的 **Artifacts**，并创建附带 ZIP 的 GitHub Release。Release 说明取自 `CHANGELOG.md` 中对应版本的小节。工作流不会自动创建或修改 tag、更新元数据版本。创建 tag 前，请先提交与该 tag 完全一致的 `metadata.yaml` 版本和更新记录。构建通过只表示代码检查与打包通过；已完成的 Grsai 账户积分实测不覆盖海外节点和失败响应语义。
+示例产物为 `dist/astrbot_plugin_yomihime_quota_link-v0.4.2.zip`。推送新的 `v*` tag 后，GitHub Actions 会运行代码检查和测试，构建相同的 ZIP，将其上传到该次工作流的 **Artifacts**，并创建附带 ZIP 的 GitHub Release。Release 说明取自 `CHANGELOG.md` 中对应版本的小节。工作流不会自动创建或修改 tag、更新元数据版本。创建 tag 前，请先提交与该 tag 完全一致的 `metadata.yaml` 版本和更新记录。构建通过只表示代码检查与打包通过；已完成的 Grsai 账户积分实测不覆盖海外节点和失败响应语义。
 
 插件持久化数据应写入 AstrBot 的 `data` 目录，不要写入插件源码目录。
 

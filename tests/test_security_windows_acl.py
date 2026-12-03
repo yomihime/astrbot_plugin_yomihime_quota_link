@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from quota_link.security.managed_key_file import ManagedKeyFileError
 from quota_link.security.windows.maintenance import (
@@ -154,12 +155,22 @@ class WindowsPathBoundariesTests(unittest.TestCase):
         parsed = fs._parse_root(r"C:\QuotaLink\keys")
         self.assertEqual(parsed.components, ("QuotaLink", "keys"))
 
-    def test_runtime_gate_fails_before_native_io_on_non_windows(self):
-        import os
-
+    def test_native_bindings_require_windows(self):
         from quota_link.security.windows import fs
 
-        if os.name != "nt":
+        with patch.object(fs.os, "name", "posix"):
             with self.assertRaises(fs.WindowsScanError) as error:
-                fs._check_runtime()
-            self.assertEqual(error.exception.code, "unsupported_environment")
+                fs._Native()
+        self.assertEqual(error.exception.code, "unsupported_environment")
+
+    def test_missing_win32_api_fails_closed(self):
+        from quota_link.security.windows import fs
+
+        with (
+            patch.object(fs.os, "name", "nt"),
+            patch.object(fs, "_assert_win32_layout"),
+            patch.object(fs.ctypes, "WinDLL", return_value=object(), create=True),
+            self.assertRaises(fs.WindowsScanError) as error,
+        ):
+            fs._Native()
+        self.assertEqual(error.exception.code, "unsupported_environment")

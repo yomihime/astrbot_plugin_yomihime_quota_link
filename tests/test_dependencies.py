@@ -10,9 +10,17 @@ from packaging.utils import canonicalize_name
 from scripts.build_plugin import build
 
 ROOT = Path(__file__).resolve().parents[1]
-# Add an exception only with a reproduced incompatibility and an upstream issue.
-# Key: (normalized dependency name, specifier); value: evidence/rationale.
-BOUND_EXCEPTIONS: dict[tuple[str, str], str] = {}
+# Installation constraints need a concrete API incompatibility. CI versions
+# describe environments we exercised and are independent of these limits.
+API_BOUNDS = {
+    (
+        "astrbot",
+        ">=4.26.8",
+    ): "metadata-only conversation lookup (include_history=False)",
+    ("httpx", ">=0.20"): "follow_redirects and handle_async_request(request)",
+    ("cryptography", ">=2.0"): "AESGCM.encrypt and AESGCM.decrypt",
+    ("pillow", ">=9.1"): "Image.Resampling.LANCZOS",
+}
 
 
 def requirements(path):
@@ -38,37 +46,21 @@ def test_runtime_bounds_need_evidence():
         for name, requirement in requirements(ROOT / "requirements.txt").items()
     }
     declarations["astrbot"] = SpecifierSet(metadata_value("astrbot_version"))
-    used_exceptions = set()
     for name, specifiers in declarations.items():
-        assert any(spec.operator == ">=" for spec in specifiers), name
         for spec in specifiers:
-            if spec.operator == ">=":
-                continue
-            key = (name, str(spec))
-            assert BOUND_EXCEPTIONS.get(key, "").strip(), (
-                f"{name}{spec} needs reproduced incompatibility evidence"
+            assert (name, str(spec)) in API_BOUNDS, (
+                f"Document why {name}{spec} is needed"
             )
-            used_exceptions.add(key)
-    assert used_exceptions == BOUND_EXCEPTIONS.keys()
 
 
-@pytest.mark.parametrize(
-    ("name", "minimum"),
-    (("httpx", "0.28"), ("cryptography", "46.0.3"), ("pillow", "10")),
-)
-def test_existing_runtime_minimum_is_preserved(name, minimum):
-    assert minimum in requirements(ROOT / "requirements.txt")[name].specifier
-
-
-def test_host_protected_pillow_is_accepted_by_source_and_archive(tmp_path):
+def test_host_protected_dependencies_are_accepted_by_source_and_archive(tmp_path):
     import zipfile
 
-    host = requirements(ROOT / "tests/fixtures/host-pillow13.txt")["pillow"]
-    (protected,) = host.specifier
-    assert protected.operator == "=="
-    assert (
-        protected.version in requirements(ROOT / "requirements.txt")["pillow"].specifier
-    )
+    declared = requirements(ROOT / "requirements.txt")
+    for name, host in requirements(ROOT / "tests/fixtures/host-pillow13.txt").items():
+        (protected,) = host.specifier
+        assert protected.operator == "=="
+        assert protected.version in declared[name].specifier, name
     with zipfile.ZipFile(build(metadata_value("version"), tmp_path)) as archive:
         archived = archive.read("requirements.txt").decode("utf-8")
     assert archived == (ROOT / "requirements.txt").read_text(encoding="utf-8")
