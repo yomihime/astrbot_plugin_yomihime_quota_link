@@ -190,6 +190,7 @@ def test_live_identity_detects_directory_replacement(tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows handles")
 def test_repair_verified_migrated_leaves(tmp_path, monkeypatch):
+    import csv
     import subprocess
     from pathlib import Path
 
@@ -209,6 +210,10 @@ def test_repair_verified_migrated_leaves(tmp_path, monkeypatch):
     ref = store.put(b"synthetic repair fixture")
     manifest = snapshot({"example": {"token": {"source": "encrypted", "ref": ref}}})
     store.write_config(json.loads(manifest["config", "accounts.json"]))
+    # Elevated runners can default new files to the Administrators group.
+    # This fixture exercises the supported case of current-user-owned leaves.
+    user = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+    owner_sid = next(csv.reader([user.decode("ascii", errors="replace").strip()]))[1]
     before = {}
     for area in ("config", "keys", "secrets", "state"):
         directory = live / area
@@ -222,7 +227,14 @@ def test_repair_verified_migrated_leaves(tmp_path, monkeypatch):
         source = PrivateFiles(trusted, area)
         for name in source.entries():
             before[area, name] = source.read(name, proof._limit(area, name) + 1)
-            (directory / name).write_bytes(before[area, name])
+            leaf = directory / name
+            leaf.write_bytes(before[area, name])
+            if area in {"keys", "secrets"}:
+                subprocess.run(
+                    ["icacls", str(leaf), "/setowner", "*" + owner_sid],
+                    capture_output=True,
+                    check=True,
+                )
     with pytest.raises(
         proof.MigrationProofError, match="migration_master_read_granted"
     ):

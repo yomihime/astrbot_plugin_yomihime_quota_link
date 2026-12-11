@@ -13,6 +13,7 @@ import hashlib
 import importlib
 import importlib.abc
 import json
+import logging
 import os
 import shutil
 import socket
@@ -442,7 +443,7 @@ def _install_host(state, components, proxy):
             return True
 
     module("astrbot")
-    module("astrbot.api")
+    module("astrbot.api", logger=logging.getLogger("astrbot"))
     module("astrbot.core")
     module("astrbot.core.star")
     module(
