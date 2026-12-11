@@ -15,6 +15,7 @@ import struct
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 # Documented Win32 constants.
 FILE_LIST_DIRECTORY = 0x0001
@@ -50,6 +51,15 @@ class WindowsScanError(ValueError):
     def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
+
+
+_Error = TypeVar("_Error", bound=Exception)
+
+
+def _diagnose(error: _Error, **details: int | str) -> _Error:
+    """Attach bounded diagnostic fields while keeping the exception payload."""
+    vars(error).update(details)
+    return error
 
 
 class _RootValidationError(WindowsScanError):
@@ -347,9 +357,16 @@ def _get_info(native: _Native, handle: _Handle) -> _ByHandleFileInformation:
     if not native.GetFileInformationByHandle(
         wintypes.HANDLE(handle.value), ctypes.byref(info)
     ):
-        raise WindowsScanError("io_error")
+        raise _diagnose(
+            WindowsScanError("io_error"),
+            diagnostic_reason="get_file_information_failed",
+            winerror=native.last_error(),
+        )
     if not info.dwVolumeSerialNumber:
-        raise WindowsScanError("unsupported_environment")
+        raise _diagnose(
+            WindowsScanError("unsupported_environment"),
+            diagnostic_reason="volume_serial_missing",
+        )
     return info
 
 
@@ -482,9 +499,15 @@ def _enumerate(
                 break
             # ERROR_MORE_DATA is never accepted: a partial record is not proof
             # that the directory cursor advanced safely.
-            if error == ERROR_MORE_DATA:
-                raise WindowsScanError("io_error")
-            raise WindowsScanError("io_error")
+            raise _diagnose(
+                WindowsScanError("io_error"),
+                diagnostic_reason=(
+                    "incomplete_directory_record"
+                    if error == ERROR_MORE_DATA
+                    else "directory_enumeration_failed"
+                ),
+                winerror=error,
+            )
         batch = _parse_directory_buffer(buffer)
         if not batch:
             raise WindowsScanError("io_error")
@@ -503,10 +526,17 @@ def _enumerate(
 def _volume_name(native: _Native, drive_root: str) -> str:
     buffer = ctypes.create_unicode_buffer(64)
     if not native.GetVolumeNameForVolumeMountPointW(drive_root, buffer, len(buffer)):
-        raise WindowsScanError("root_unavailable")
+        raise _diagnose(
+            WindowsScanError("root_unavailable"),
+            diagnostic_reason="get_volume_name_failed",
+            winerror=native.last_error(),
+        )
     value = buffer.value
     if not re.fullmatch(r"\\\\\?\\Volume\{[0-9A-Fa-f-]{36}\}\\", value):
-        raise WindowsScanError("unsupported_environment")
+        raise _diagnose(
+            WindowsScanError("unsupported_environment"),
+            diagnostic_reason="volume_guid_invalid",
+        )
     return value
 
 
@@ -530,7 +560,11 @@ def _open_volume_root(
         )
     )
     if value is None:
-        raise WindowsScanError("root_unavailable")
+        raise _diagnose(
+            WindowsScanError("root_unavailable"),
+            diagnostic_reason="create_file_failed",
+            winerror=native.last_error(),
+        )
     return _Handle(native, value)
 
 
@@ -549,8 +583,22 @@ def _volume_serial(native: _Native, handle: _Handle) -> tuple[int, int]:
         fs_name,
         len(fs_name),
     )
-    if not ok or fs_name.value.upper() != "NTFS" or not serial.value:
-        raise WindowsScanError("unsupported_environment")
+    if not ok:
+        raise _diagnose(
+            WindowsScanError("unsupported_environment"),
+            diagnostic_reason="get_volume_information_failed",
+            winerror=native.last_error(),
+        )
+    if fs_name.value.upper() != "NTFS":
+        raise _diagnose(
+            WindowsScanError("unsupported_environment"),
+            diagnostic_reason="filesystem_unsupported",
+        )
+    if not serial.value:
+        raise _diagnose(
+            WindowsScanError("unsupported_environment"),
+            diagnostic_reason="volume_serial_missing",
+        )
     info = _get_info(native, handle)
     if info.dwVolumeSerialNumber != serial.value:
         raise WindowsScanError("identity_changed")

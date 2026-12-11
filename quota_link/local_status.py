@@ -4,11 +4,58 @@ The input DTO may contain private configuration. Only fixed state strings leave
 this boundary. Saved records describe local persistence, not provider validity.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
 from .i18n import message, render_text
 from .settings import AccountDirectory
+
+
+def storage_failure_details(error: BaseException) -> str:
+    """Project storage errors onto log-safe fields, including wrapped native errors."""
+    details = {}
+    seen = set()
+    while error is not None and id(error) not in seen and len(seen) < 12:
+        seen.add(id(error))
+        traceback = error.__traceback__
+        while traceback is not None:
+            module = traceback.tb_frame.f_globals.get("__name__", "")
+            if module.startswith(__package__ + "."):
+                # Only a plugin source module and line, never frame locals or paths.
+                details["source"] = (
+                    f"{module[len(__package__) + 1 :]}:{traceback.tb_lineno}"
+                )
+            traceback = traceback.tb_next
+        module = type(error).__module__
+        if module == "builtins" or module.startswith(__package__ + "."):
+            details["error"] = type(error).__name__
+        if module.startswith(__package__ + ".security."):
+            # Only these plugin-owned exceptions carry native diagnostic labels.
+            for field in (
+                "code",
+                "diagnostic_stage",
+                "diagnostic_reason",
+                "diagnostic_role",
+            ):
+                value = getattr(error, field, None)
+                if isinstance(value, str) and re.fullmatch(
+                    r"[a-z][a-z0-9_]{0,63}", value
+                ):
+                    details[field.removeprefix("diagnostic_")] = value
+            for field in ("depth", "access_mask"):
+                value = getattr(error, field, None)
+                if type(value) is int and 0 <= value <= 0xFFFFFFFF:
+                    details[field] = hex(value) if field == "access_mask" else value
+        winerror = getattr(error, "winerror", None)
+        if type(winerror) is int and 0 <= winerror <= 0xFFFFFFFF:
+            details["winerror"] = winerror
+        # Storage wrappers deliberately use 'from None' for public API errors.
+        error = error.__cause__ or error.__context__
+    return (
+        " ".join(f"{key}={value}" for key, value in details.items()) or "error=unknown"
+    )
+
 
 StorageState = Literal["unknown", "ready", "migration_pending", "unavailable"]
 CredentialState = Literal["encrypted", "environment", "mixed", "missing", "unknown"]

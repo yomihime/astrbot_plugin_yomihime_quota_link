@@ -269,14 +269,17 @@ const App=defineComponent({setup(){
    h('aside',{class:'shell-sidebar'},[brand(),h('p',{class:'shell-nav-label'},'QUOTA LINK'),h('nav',{'aria-label':t('web.navigation.primary')},[navLink(t('web.navigation.accounts'),'accounts','account'),navLink(t('web.navigation.global'),'global','settings')]),h('div',{class:'shell-settings-slot'},[navLink(t('web.navigation.maintenance'),'maintenance','maintenance'),h('p',{class:'shell-note'},[t('web.shell.scope'),h('br'),'YOMIHIME SERIES'])])]),
    h('div',{class:'shell-content'},[
     h('div',{class:'shell-mobile'},[brand(),h('nav',{'aria-label':t('web.navigation.mobile')},[navLink(t('web.navigation.accounts'),'accounts','account'),navLink(t('web.navigation.global'),'global','settings'),navLink(t('web.navigation.maintenance'),'maintenance','maintenance')])]),
-    h('div',{class:'shell-topbar'},[h('span',t('web.shell.brand_name')),h('span','/'),h('span',title),h('span',{class:'quota-revision'},s.snapshot?t('web.shell.revision',{revision:s.snapshot.revision}):t('web.shell.waiting'))]),
+    h('div',{class:'shell-topbar'},[h('span',t('web.shell.brand_name')),h('span','/'),h('span',title),s.initialReadFailed?null:h('span',{class:'quota-revision'},s.snapshot?t('web.shell.revision',{revision:s.snapshot.revision}):t('web.shell.waiting'))]),
     h('main',{ref:main,id:'main',tabindex:-1},[
      h(PageHeader,{class:'shell-heading',title,eyebrow:t('web.shell.eyebrow'),subtitle:s.route==='accounts'?(selected?t('web.account.editor_subtitle'):t('web.account.list_subtitle')):undefined},{default:()=>h('div',{class:'quota-header-actions'},[selected?button(t('web.navigation.back_to_accounts'),{onClick:()=>void navigation('accounts')}):null,button(t('web.navigation.reload'),{disabled:!s.ready||s.busy,onClick:()=>void reload()})])}),
      h(StatusHint,{tone:s.tone as any,role:s.tone==='error'?'alert':'status',class:'shell-status','data-testid':'status'},()=>s.notice),
      confirmation.render(),
      s.snapshot&&!s.snapshot.encryption.ready?h('div',{class:'quota-warning',role:'status'},t('web.storage.unavailable_warning')):null,
      s.snapshot?.migration.pending&&s.route!=='maintenance'?h('div',{class:'quota-warning'},[h('span',t('web.migration.lock_warning')),button(t('web.migration.open'),{onClick:()=>void navigation('maintenance')})]):null,
-     !s.snapshot?h('section',{class:'shell-empty'},[h('h2',s.ready?t('web.shell.loading_config'):t('web.shell.auth_required')),h('p',t('web.shell.open_from_host'))]):s.route==='global'?globalSettings():s.route==='maintenance'?maintenance():accounts(),
+     !s.snapshot?h('section',{class:'shell-empty'},s.initialReadFailed
+      ?[h('h2',t('web.shell.read_failed'))]
+      :[h('h2',s.ready?t('web.shell.loading_config'):t('web.shell.auth_required')),h('p',t('web.shell.open_from_host'))])
+      :s.route==='global'?globalSettings():s.route==='maintenance'?maintenance():accounts(),
     ]),
     h('footer',{class:'shell-footer'},[h('a',{class:'shell-project-link',href:'https://github.com/yomihime/astrbot_plugin_yomihime_quota_link',target:'_blank',rel:'noopener noreferrer'},[h('span',t('web.shell.project_name')),h('span',{class:'shell-project-english'},[' / Yomihime Quota Link ',h('span',{class:'shell-project-spark','aria-hidden':'true'},'✧')])])]),
    ]),

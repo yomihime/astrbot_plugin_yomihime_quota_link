@@ -58,7 +58,11 @@ def _mapped_mask(mask: int) -> int:
         if mask & generic:
             mapped |= specific
     if mapped & ~_ALL_FILE_RIGHTS:
-        raise WindowsMaintenanceError("acl_uninterpretable")
+        raise fs._diagnose(
+            WindowsMaintenanceError("acl_uninterpretable"),
+            diagnostic_reason="unsupported_ace_mask",
+            access_mask=mapped & ~_ALL_FILE_RIGHTS,
+        )
     return mapped
 
 
@@ -76,10 +80,16 @@ def _validate_descriptor(
     trusted = {operator, system, administrators}
     owners = trusted | ({trusted_installer} if role == "ancestor" else set())
     if owner not in owners:
-        raise WindowsMaintenanceError("untrusted_owner")
+        raise fs._diagnose(
+            WindowsMaintenanceError("untrusted_owner"),
+            diagnostic_reason="untrusted_owner",
+        )
     for ace in aces:
         if ace.kind not in {0, 1} or ace.flags & ~0x1F:
-            raise WindowsMaintenanceError("acl_uninterpretable")
+            raise fs._diagnose(
+                WindowsMaintenanceError("acl_uninterpretable"),
+                diagnostic_reason="unsupported_ace_type_or_flags",
+            )
         mask = _mapped_mask(ace.mask)
         # Deny ACEs never grant authority. Do not rely on a deny to compensate
         # for a dangerous outsider allow ACE or noncanonical ACL ordering.
@@ -95,7 +105,11 @@ def _validate_descriptor(
         # owner. The exact binary SID avoids wildcard authority matching.
         owner_rights = ace.sid == _OWNER_RIGHTS_SID and owner in owners
         if ace.sid not in trusted and not owner_rights and mask & forbidden:
-            raise WindowsMaintenanceError("untrusted_access")
+            raise fs._diagnose(
+                WindowsMaintenanceError("untrusted_access"),
+                diagnostic_reason="untrusted_access",
+                access_mask=mask & forbidden,
+            )
 
 
 class _SecurityNative(fs._Native):
@@ -277,14 +291,27 @@ class _SecurityNative(fs._Native):
                 None,
                 ctypes.byref(descriptor),
             )
-            if (
-                result
-                or not descriptor.value
-                or not self.IsValidSecurityDescriptor(descriptor)
-                or not acl.value
-                or not self.IsValidAcl(acl)
-            ):
-                raise WindowsMaintenanceError("acl_unavailable")
+            if result:
+                raise fs._diagnose(
+                    WindowsMaintenanceError("acl_unavailable"),
+                    diagnostic_reason="get_security_info_failed",
+                    winerror=int(result),
+                )
+            if not descriptor.value or not self.IsValidSecurityDescriptor(descriptor):
+                raise fs._diagnose(
+                    WindowsMaintenanceError("acl_unavailable"),
+                    diagnostic_reason="invalid_security_descriptor",
+                )
+            if not acl.value:
+                raise fs._diagnose(
+                    WindowsMaintenanceError("acl_unavailable"),
+                    diagnostic_reason="null_dacl",
+                )
+            if not self.IsValidAcl(acl):
+                raise fs._diagnose(
+                    WindowsMaintenanceError("acl_unavailable"),
+                    diagnostic_reason="invalid_dacl",
+                )
             owner_bytes = self._sid(owner.value)
             header = ctypes.string_at(acl.value, 8)
             revision, _, size, count, reserved = struct.unpack("<BBHHH", header)
@@ -307,7 +334,10 @@ class _SecurityNative(fs._Native):
                     or length % 4
                     or offset + length > size
                 ):
-                    raise WindowsMaintenanceError("acl_uninterpretable")
+                    raise fs._diagnose(
+                        WindowsMaintenanceError("acl_uninterpretable"),
+                        diagnostic_reason="unsupported_or_malformed_ace",
+                    )
                 sid_pointer = acl.value + offset + 8
                 sid_header = raw[offset + 8 : offset + 16]
                 if (
@@ -335,7 +365,11 @@ class _SecurityNative(fs._Native):
                 )
             )
             if not length:
-                raise WindowsMaintenanceError("identity_unavailable")
+                raise fs._diagnose(
+                    WindowsMaintenanceError("identity_unavailable"),
+                    diagnostic_reason="get_final_path_failed",
+                    winerror=self.last_error(),
+                )
             if length < capacity:
                 return buffer.value
             capacity = length + 1

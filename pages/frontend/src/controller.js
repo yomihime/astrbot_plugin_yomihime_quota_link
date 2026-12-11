@@ -8,6 +8,7 @@ export const safeError=error=>{
  if([error?.status,error?.response?.status].some(v=>v===401||v===403)||values.some(v=>['admin_authorization_denied','page_revoked','asset_revoked','stale_context','unauthorized','forbidden'].includes(v)))return 'auth';
  if([error?.status,error?.response?.status].includes(409)||values.some(v=>['revision_conflict','stale_revision','conflict'].includes(v)))return 'conflict';
  if([error?.status,error?.response?.status].includes(400)||values.some(v=>['validation_error','invalid_config','invalid_request','invalid_credential','invalid_environment','invalid_field','invalid_account'].includes(v)))return 'validation';
+ if([...values,error?.response?.data?.code].includes('storage_unavailable'))return 'storage';
  return 'unknown';
 };
 function boundary(context){
@@ -20,7 +21,7 @@ export function createController(bridge,changed=()=>{}){
  const display=value=>typeof value==='function'?value(state.locale):value?translate(value,state.locale):'';
  /** @type {import("./contracts").State} */
  const state={get locale(){return resolveLocale(state.snapshot?.config.language,hostLocale);},
-  get notice(){return display(noticeValue);},get alertNotice(){return display(alertNotice);},get unitsNotice(){return display(unitsNotice);},units:null,unitsBusy:false,unitsUnknown:false,alertStatus:null,alertBusy:false,ready:false,theme:'light',snapshot:null,draft:null,secret:null,plan:null,busy:false,stale:true,unknown:false,tone:'neutral',edit:0,route:'accounts',selected:null};
+  get notice(){return display(noticeValue);},get initialReadFailed(){return !state.snapshot&&(noticeValue==='web.notice.read_failed'||noticeValue==='web.notice.storage_read_failed');},get alertNotice(){return display(alertNotice);},get unitsNotice(){return display(unitsNotice);},units:null,unitsBusy:false,unitsUnknown:false,alertStatus:null,alertBusy:false,ready:false,theme:'light',snapshot:null,draft:null,secret:null,plan:null,busy:false,stale:true,unknown:false,tone:'neutral',edit:0,route:'accounts',selected:null};
  let unitsSerial=0,alertsSerial=0;
  let epoch=0,serial=0,contextKey=null,contextSeen=false,closed=false,off,active=null;
  const emit=()=>changed();
@@ -47,6 +48,9 @@ export function createController(bridge,changed=()=>{}){
    if(kind==='auth'){invalidate('web.notice.authorization_lost');return false;}
    if(kind==='conflict'){state.stale=true;state.unknown=false;notice('web.notice.revision_conflict','warning');}
    else if(kind==='validation'){notice('web.notice.validation_failed','error');}
+   else if(operation==='read'&&!state.snapshot&&kind==='storage'){
+    state.stale=true;state.unknown=false;notice('web.notice.storage_read_failed','error');
+   }
    else {state.stale=true;state.unknown=write;notice(write?'web.notice.write_uncertain':'web.notice.read_failed','warning');}
    return false;
   }finally{if(current(token)){state.busy=false;active=null;emit();}}

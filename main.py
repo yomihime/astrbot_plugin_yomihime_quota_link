@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -10,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star, register
 
@@ -35,7 +37,11 @@ from .quota_link.intent import (
     can_query,
     parse_command,
 )
-from .quota_link.local_status import LocalStorageStatus, project_storage_status
+from .quota_link.local_status import (
+    LocalStorageStatus,
+    project_storage_status,
+    storage_failure_details,
+)
 from .quota_link.managed_font import FONT_FILENAME, prepare_font
 from .quota_link.providers import IMPLEMENTED_ADAPTERS
 from .quota_link.service import QueryService
@@ -137,7 +143,7 @@ def _alert_message_chain(mentions, text):
     "astrbot_plugin_yomihime_quota_link",
     "yomihime",
     "如月怜的额度连结：多平台 AI API 余额 / 用量监控。",
-    "0.4.2",
+    "0.4.3",
 )
 class YomihimeQuotaLink(Star):
     """Monitor balances and usage across AI API providers."""
@@ -149,11 +155,13 @@ class YomihimeQuotaLink(Star):
         self._config_store = None
         self._admin_pages = None
         self._storage_failed = False
+        self._last_storage_warnings: dict[str, str] = {}
         self._cleanup_tasks = set()
         self._font_task = None
         self._font_path = None
         self._alert_engine = None
         self._alert_root = None
+        self._require_alert_history = False
         self._terminated = False
         self._lifecycle_epoch = 0
         self._management_lock = asyncio.Lock()
@@ -185,6 +193,8 @@ class YomihimeQuotaLink(Star):
     async def _initialize(self, epoch: int) -> None:
         await self._stop_alerts()
         self._alert_root = None
+        self._require_alert_history = False
+        self._config_store = None
         await self._stop_font()
         if self._admin_pages is not None:
             self._admin_pages.close()
@@ -203,22 +213,48 @@ class YomihimeQuotaLink(Star):
             from .quota_link.security import SecretStore
 
             try:
-                root = StarTools.get_data_dir("astrbot_plugin_yomihime_quota_link")
+                root = Path(
+                    StarTools.get_data_dir("astrbot_plugin_yomihime_quota_link")
+                )
+                vault_root = root
+                if os.name == "nt":
+                    from .quota_link.security.windows.launcher_vault import (
+                        resolve_launcher_vault,
+                    )
+
+                    vault_root = await asyncio.to_thread(resolve_launcher_vault, root)
+                self._require_alert_history = vault_root != root
                 self._config_store = ConfigStore(
-                    SecretStore(root),
+                    SecretStore(vault_root),
                     self.config,
                     self._replace_runtime,
                     before_update=self._prepare_config_update,
                 )
                 raw = self._config_store.runtime_config()
                 self._storage_failed = False
-            except Exception:
+                self._last_storage_warnings.clear()
+                if self._require_alert_history:
+                    logger.info("YQL private Launcher configuration vault active")
+            except Exception as error:
                 # A failed vault must never reactivate old plaintext secrets.
+                self._warn_storage("initialize", error)
                 self._storage_failed = True
                 raw = {}
         self._build_runtime(raw)
         if root is not None and not self._storage_failed:
-            self._alert_root = Path(root)
+            if self._require_alert_history:
+                from .quota_link.security.windows.launcher_vault import (
+                    resolve_launcher_alert_root,
+                )
+
+                try:
+                    self._alert_root = await asyncio.to_thread(
+                        resolve_launcher_alert_root, root, vault_root
+                    )
+                except Exception as error:
+                    self._warn_storage("alert_history", error)
+            else:
+                self._alert_root = root
             self._start_alerts()
         if self._context is not None and self.config.get("enable_admin_page", True):
             from astrbot.api.web import json_response, request
@@ -314,6 +350,7 @@ class YomihimeQuotaLink(Star):
             self.service,
             self._context,
             self._alert_root / "alerts.sqlite3",
+            require_history=self._require_alert_history,
             delivery=AlertDelivery(
                 self._context,
                 component_factory=_alert_message_chain,
@@ -339,6 +376,14 @@ class YomihimeQuotaLink(Star):
         self.service.retry_account(account_id)
         if self._alert_engine is not None:
             self._alert_engine.wake(account_id)
+
+    def _warn_storage(self, operation, error):
+        details = storage_failure_details(error)
+        if self._last_storage_warnings.get(operation) != details:
+            logger.warning(
+                "YQL storage_unavailable operation=%s %s", operation, details
+            )
+            self._last_storage_warnings[operation] = details
 
     async def _admin_dispatch(self, operation, body, authorize):
         from .quota_link.config_store import (
@@ -408,8 +453,10 @@ class YomihimeQuotaLink(Star):
                     authorize()
                     self._storage_failed = False
                     await self._replace_runtime(self._config_store.runtime_config())
+                    self._last_storage_warnings.clear()
                 return result
-            except ConfigUnavailable:
+            except ConfigUnavailable as error:
+                self._warn_storage(operation, error)
                 self._storage_failed = True
                 await self._replace_runtime({})
                 raise
