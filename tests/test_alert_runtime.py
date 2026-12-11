@@ -195,6 +195,31 @@ def engine(tmp_path, config=None, clock=None, service=None, context=None, **kwar
 
 
 @run_async
+async def test_adopted_vault_uses_existing_instance_alert_history(tmp_path):
+    path = tmp_path / "alerts.sqlite3"
+    config = settings()
+    monitor = AlertEngine(
+        config, Service(config, Clock()), Context(), path, require_history=True
+    )
+    assert not monitor.storage_available and not path.exists()
+    await monitor.close()
+    original, *_ = engine(tmp_path)
+    original._db.execute("INSERT INTO budgets VALUES ('persisted', 123)")
+    original._db.commit()
+    await original.close()
+    reopened, *_ = engine(tmp_path, require_history=True)
+    try:
+        assert (
+            reopened._db.execute(
+                "SELECT attempted FROM budgets WHERE target_key='persisted'"
+            ).fetchone()[0]
+            == 123
+        )
+    finally:
+        await reopened.close()
+
+
+@run_async
 async def test_first_crossing_boundary_and_continuing_low_do_not_repeat(tmp_path):
     monitor, _, clock, service, context = engine(tmp_path)
     service.amounts["account-0"] = Decimal("10.000000000000000001")

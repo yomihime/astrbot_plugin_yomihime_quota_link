@@ -70,6 +70,8 @@ EXPECTED_PACKAGE_FILES |= {
 }
 EXPECTED_PACKAGE_FILES |= {
     "quota_link/security/windows/managed_key_io.py",
+    "quota_link/security/windows/launcher_vault.py",
+    "quota_link/security/windows/migration_proof.py",
     "quota_link/security/windows/__init__.py",
     "quota_link/security/secret_codec.py",
     "quota_link/admin/pages.py",

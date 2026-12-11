@@ -77,6 +77,8 @@ PACKAGE_FILES += (
     "quota_link/security/windows/fs.py",
     "quota_link/security/windows/maintenance.py",
     "quota_link/security/windows/managed_key_io.py",
+    "quota_link/security/windows/launcher_vault.py",
+    "quota_link/security/windows/migration_proof.py",
 )
 PACKAGE_FILES += (
     "quota_link/cards.py",

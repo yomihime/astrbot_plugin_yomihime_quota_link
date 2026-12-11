@@ -133,6 +133,7 @@ class AlertEngine:
         sleep: Callable = asyncio.sleep,
         is_current: Callable[[], bool] = lambda: True,
         delivery: Any = None,
+        require_history: bool = False,
     ) -> None:
         self.settings = settings
         self.service = service
@@ -155,7 +156,7 @@ class AlertEngine:
         self._migrated_keys: set[tuple[str, str]] = set()
         self._configured_umo_keys: tuple[str, ...] = ()
         try:
-            self._open_state(Path(state_path))
+            self._open_state(Path(state_path), require_history=require_history)
             self._initialize_accounts()
             self._initialize_units()
             self._refresh_transport_keys()
@@ -169,7 +170,7 @@ class AlertEngine:
         except Exception:
             self._fail_storage()
 
-    def _open_state(self, path: Path) -> None:
+    def _open_state(self, path: Path, *, require_history: bool = False) -> None:
         if not path.is_absolute() or not path.parent.is_dir():
             raise ValueError("invalid alert state path")
         if path.parent.resolve() != path.parent:
@@ -177,13 +178,14 @@ class AlertEngine:
         if os.name != "nt" and path.parent.stat().st_mode & 0o022:
             raise ValueError("unsafe alert state directory")
         created = False
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
-            created = True
+        if not require_history:
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                os.close(fd)
+                created = True
         info = path.lstat()
         if (
             not stat.S_ISREG(info.st_mode)
@@ -195,7 +197,25 @@ class AlertEngine:
             )
         ):
             raise ValueError("unsafe alert state file")
-        self._db = sqlite3.connect(path, timeout=0.1)
+        if require_history:
+            # A moved instance keeps its current delivery ledger. Do not let
+            # SQLite create a replacement and replay an already-sent alert.
+            self._db = sqlite3.connect(
+                path.as_uri() + "?mode=rw", uri=True, timeout=0.1
+            )
+            tables = {
+                row[0]
+                for row in self._db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if (
+                self._db.execute("PRAGMA user_version").fetchone()[0] != 1
+                or not {"accounts", "deliveries", "budgets", "unit_bindings"} <= tables
+            ):
+                raise ValueError("missing migrated alert history")
+        else:
+            self._db = sqlite3.connect(path, timeout=0.1)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute("PRAGMA journal_mode=DELETE")

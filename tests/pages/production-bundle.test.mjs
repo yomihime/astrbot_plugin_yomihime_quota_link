@@ -9,7 +9,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');
 const js=fs.readFileSync(new URL('../../pages/00-quota-link/app.js',import.meta.url),'utf8');
 const logs=[];
 const flush=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r))};
-async function setup({legacy=false,noBridge=false,providers}={}){
+async function setup({legacy=false,noBridge=false,providers,readError}={}){
  const vc=new VirtualConsole();vc.on('jsdomError',x=>logs.push({type:'jsdomError',text:x.message}));vc.on('error',(...x)=>logs.push({type:'console.error',text:x.join(' ')}));vc.on('warn',(...x)=>logs.push({type:'console.warn',text:x.join(' ')}));
  const dom=new JSDOM('<!doctype html><html><head></head><body><div id="app"></div></body></html>',{url:'https://synthetic-qa.invalid/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
  const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}});w.ResizeObserver=class{observe(){}unobserve(){}disconnect(){}};
@@ -18,7 +18,7 @@ async function setup({legacy=false,noBridge=false,providers}={}){
  if(providers){snap.config.providers=providers;snap.credentials=Object.fromEntries(providers.map(a=>[a.id,{}]));}
  let unitReply={accounts:[]},unitMode=null,unitPending,statusDetail='',statusValue='submitted',refreshedUnits=null;
  let ctx={pluginName:'astrbot_plugin_yomihime_quota_link',pageName:'00-quota-link',session:'synthetic-one',isDark:false,locale:'zh-CN'},onCtx,mode=null,pending,calls=[];
- w.AstrBotPluginView={ready:async()=>realm(ctx),onContext:fn=>{onCtx=fn;return()=>{}},apiPost:async(op,body)=>{calls.push({op,body:JSON.parse(JSON.stringify(body))});if(op==='admin/read')return realm(snap);if(op==='admin/alert-units'||op==='admin/alert-bind-unit'||op==='admin/alert-refresh-units'){const selected=unitMode;unitMode=null;if(selected==='auth')throw {status:403};if(selected==='conflict')throw {status:409};if(selected==='unknown')throw Error('PRIVATE_UNIT_ERROR');if(op==='admin/alert-refresh-units'){assert.equal(body.revision,snap.revision);if(refreshedUnits)unitReply=refreshedUnits;}if(op==='admin/alert-bind-unit'){assert.equal(body.revision,snap.revision);unitReply={accounts:unitReply.accounts.map(a=>a.account_id===body.account_id?{...a,unit_state:'verified',unit:a.choices.find(c=>c.id===body.choice_id)?.unit,choices:[]}:a)}}const reply=realm(unitReply);if(selected==='defer')return new Promise(resolve=>unitPending=()=>resolve(reply));return reply;}if(op==='admin/alert-status')return realm({running:true,storage_available:true,accounts:snap.config.providers.map(a=>({account_id:a.id,status:statusValue,detail_code:statusDetail,message:'PRIVATE_STATUS_PERSONA',last_checked_at:'2026-10-27T00:00:00Z'}))});if(op==='admin/legacy-config-plan')return realm({plan_id:'plan-1',pending:snap.migration.pending,account_count:2,plaintext_count:1,environment_count:1});const selected=mode;mode=null;if(selected==='conflict')throw {status:409,code:'revision_conflict'};if(selected==='auth')throw {status:403,message:'PRIVATE_ERROR_MARKER'};if(selected==='unknown')throw Error('PRIVATE_ERROR_MARKER');assert.equal(body.revision,snap.revision);if(op==='admin/update'){snap.config=body.config;for(const a of snap.config.providers)snap.credentials[a.id]??={api_key:{configured:false,source:'missing'}}}if(op==='admin/credential-replace')snap.credentials[body.account_id][body.field]={configured:true,source:body.environment?'environment':'encrypted'};if(op==='admin/credential-clear')snap.credentials[body.account_id][body.field]={configured:false,source:'missing'};if(op==='admin/legacy-config-execute')snap.migration={pending:false,account_count:0};snap.revision++;let reply=realm(snap);if(selected==='defer')return new Promise(resolve=>pending=()=>resolve(reply));return reply}};
+ w.AstrBotPluginView={ready:async()=>realm(ctx),onContext:fn=>{onCtx=fn;return()=>{}},apiPost:async(op,body)=>{calls.push({op,body:JSON.parse(JSON.stringify(body))});if(op==='admin/read'){if(readError&&calls.length===1)throw readError;return realm(snap);}if(op==='admin/alert-units'||op==='admin/alert-bind-unit'||op==='admin/alert-refresh-units'){const selected=unitMode;unitMode=null;if(selected==='auth')throw {status:403};if(selected==='conflict')throw {status:409};if(selected==='unknown')throw Error('PRIVATE_UNIT_ERROR');if(op==='admin/alert-refresh-units'){assert.equal(body.revision,snap.revision);if(refreshedUnits)unitReply=refreshedUnits;}if(op==='admin/alert-bind-unit'){assert.equal(body.revision,snap.revision);unitReply={accounts:unitReply.accounts.map(a=>a.account_id===body.account_id?{...a,unit_state:'verified',unit:a.choices.find(c=>c.id===body.choice_id)?.unit,choices:[]}:a)}}const reply=realm(unitReply);if(selected==='defer')return new Promise(resolve=>unitPending=()=>resolve(reply));return reply;}if(op==='admin/alert-status')return realm({running:true,storage_available:true,accounts:snap.config.providers.map(a=>({account_id:a.id,status:statusValue,detail_code:statusDetail,message:'PRIVATE_STATUS_PERSONA',last_checked_at:'2026-10-27T00:00:00Z'}))});if(op==='admin/legacy-config-plan')return realm({plan_id:'plan-1',pending:snap.migration.pending,account_count:2,plaintext_count:1,environment_count:1});const selected=mode;mode=null;if(selected==='conflict')throw {status:409,code:'revision_conflict'};if(selected==='auth')throw {status:403,message:'PRIVATE_ERROR_MARKER'};if(selected==='unknown')throw Error('PRIVATE_ERROR_MARKER');assert.equal(body.revision,snap.revision);if(op==='admin/update'){snap.config=body.config;for(const a of snap.config.providers)snap.credentials[a.id]??={api_key:{configured:false,source:'missing'}}}if(op==='admin/credential-replace')snap.credentials[body.account_id][body.field]={configured:true,source:body.environment?'environment':'encrypted'};if(op==='admin/credential-clear')snap.credentials[body.account_id][body.field]={configured:false,source:'missing'};if(op==='admin/legacy-config-execute')snap.migration={pending:false,account_count:0};snap.revision++;let reply=realm(snap);if(selected==='defer')return new Promise(resolve=>pending=()=>resolve(reply));return reply}};
  if(noBridge)delete w.AstrBotPluginView;
  w.eval(js);await flush();
  const q=s=>w.document.querySelector(s),qs=s=>[...w.document.querySelectorAll(s)],body=()=>w.document.body.textContent;
@@ -72,6 +72,29 @@ await test('A failed bundled logo becomes text without a broken image or retry l
  image.dispatchEvent(new h.w.Event('error'));await h.context({isDark:true});
  assert.equal(emblem.querySelector('img'),null);assert.equal(emblem.textContent,'API');assert.equal(h.allCalls.filter(call=>call.op!=='admin/read').length,0);
 });
+
+await test('Confirmed storage failure displays a log hint and a later explicit read can recover',async h=>{
+ const status=h.q('[data-testid="status"]');
+ assert.equal(status.getAttribute('role'),'alert');
+ assert.match(status.textContent,/插件存储不可用.*AstrBot 日志/);
+ assert.equal(h.q('.shell-empty h2').textContent,'无法读取配置');
+ assert.doesNotMatch(h.body(),/请先登录|正在读取配置|等待管理会话|DeepSeek 主账户/);
+ assert.equal(h.calls.length,1);
+ await h.textClick('button','重新读取状态');
+ assert.match(h.body(),/DeepSeek 主账户/);
+},{readError:new Error('storage_unavailable')});
+
+await test('Opaque read failure refers to the logs without diagnosing storage or authorization',async h=>{
+ assert.match(h.q('[data-testid="status"]').textContent,/无法确认当前配置状态.*AstrBot 日志/);
+ assert.equal(h.q('.shell-empty h2').textContent,'无法读取配置');
+ assert.doesNotMatch(h.body(),/插件存储不可用|请先登录|正在读取配置|PRIVATE_ERROR/);
+},{readError:{status:503,message:'PRIVATE_ERROR'}});
+
+await test('Initial unauthorized read retains the authorization prompt',async h=>{
+ assert.match(h.q('[data-testid="status"]').textContent,/管理授权已失效/);
+ assert.match(h.q('.shell-empty').textContent,/请先登录 AstrBot/);
+ assert.doesNotMatch(h.body(),/插件存储不可用/);
+},{readError:{status:403,code:'storage_unavailable'}});
 
 await test('Production bundle mounts official DTO with seven credential status fields',async h=>{assert.match(h.body(),/已读取最新配置/);assert.match(h.body(),/DeepSeek 主账户/);assert.equal(h.calls.length,1)});
 await test('Create account, change stable ID, save ordinary config, edit existing display name',async h=>{await h.textClick('button','添加账户');await h.fill('#field-1-id','qa-account');await h.fill('#field-1-display_name','QA 第二账户');await h.click('[data-action="save"]');assert.equal(h.snap().config.providers[1].id,'qa-account');assert.equal(h.q('#field-1-id').disabled,true);await h.fill('#field-1-display_name','QA 已编辑');await h.click('[data-action="save"]');assert.equal(h.snap().config.providers[1].display_name,'QA 已编辑');assert.ok(!JSON.stringify(h.calls.filter(c=>c.op==='admin/update')).includes('api_key'))});
