@@ -13,13 +13,13 @@ import math
 import os
 import re
 import sqlite3
-import stat
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .alert_delivery import BLOCKED_DETAILS, DELIVERY_DETAILS, AlertDelivery, AlertFact
 from .alert_units import observe_units, request_identity, transition, valid_unit
@@ -171,38 +171,23 @@ class AlertEngine:
             self._fail_storage()
 
     def _open_state(self, path: Path, *, require_history: bool = False) -> None:
-        if not path.is_absolute() or not path.parent.is_dir():
-            raise ValueError("invalid alert state path")
-        if path.parent.resolve() != path.parent:
-            raise ValueError("symlinked alert state directory")
-        if os.name != "nt" and path.parent.stat().st_mode & 0o022:
-            raise ValueError("unsafe alert state directory")
-        created = False
-        if not require_history:
+        if not require_history and path.exists():
+            if path.stat().st_size == 0:
+                raise ValueError("empty alert history")
+        elif not require_history:
+            path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 pass
             else:
                 os.close(fd)
-                created = True
-        info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or (not created and info.st_size == 0)
-            or info.st_size > 16 * 1024 * 1024
-            or (
-                os.name != "nt"
-                and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
-            )
-        ):
-            raise ValueError("unsafe alert state file")
+        # Encode the native path so SQLite treats a UNC server as part of the
+        # filename. mode=rw never recreates a lost ledger and replays alerts.
+        self._db = sqlite3.connect(
+            f"file:{quote(str(path), safe='')}?mode=rw", uri=True, timeout=0.1
+        )
         if require_history:
-            # A moved instance keeps its current delivery ledger. Do not let
-            # SQLite create a replacement and replay an already-sent alert.
-            self._db = sqlite3.connect(
-                path.as_uri() + "?mode=rw", uri=True, timeout=0.1
-            )
             tables = {
                 row[0]
                 for row in self._db.execute(
@@ -214,8 +199,6 @@ class AlertEngine:
                 or not {"accounts", "deliveries", "budgets", "unit_bindings"} <= tables
             ):
                 raise ValueError("missing migrated alert history")
-        else:
-            self._db = sqlite3.connect(path, timeout=0.1)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute("PRAGMA journal_mode=DELETE")

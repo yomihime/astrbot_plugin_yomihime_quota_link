@@ -1,11 +1,14 @@
 import asyncio
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import wraps
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -622,29 +625,93 @@ async def test_persistence_has_private_metadata_only(tmp_path):
     assert b"fake:GroupMessage" not in raw and b"Synthetic 0" not in raw
 
 
-@pytest.mark.parametrize("unsafe", ["corrupt", "symlink", "permissions", "version"])
-def test_unsafe_or_unknown_storage_fails_closed(tmp_path, unsafe, unsafe_link):
-    path = tmp_path / "alerts.sqlite3"
-    if unsafe == "symlink":
-        destination = tmp_path / "other"
-        with sqlite3.connect(destination) as db:
-            db.execute("CREATE TABLE sentinel (value TEXT)")
-            db.execute("INSERT INTO sentinel VALUES ('do not modify')")
-        original_target = destination.read_bytes()
-        unsafe_link(path, destination)
-    elif unsafe == "version":
-        with sqlite3.connect(path) as db:
-            db.execute("PRAGMA user_version=42")
-        path.chmod(0o600)
-    else:
-        path.write_text("corrupt")
-        path.chmod(0o644 if unsafe == "permissions" else 0o600)
+@run_async
+async def test_shared_large_ledger_keeps_delivery_history(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = Path("共享 #100%") / "ledger"
+    monitor, config, clock, service, context = engine(root)
+    await monitor.run_once()
+    assert len(context.sent) == 1
+    await monitor.close()
+
+    path = root / "alerts.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE padding AS SELECT zeroblob(16777216)")
+    assert path.stat().st_size > 16 * 1024 * 1024
+    if os.name != "nt":
+        root.chmod(0o775)
+        path.chmod(0o664)
+        monkeypatch.setattr(os, "geteuid", lambda: path.stat().st_uid + 1)
+
+    reopened, *_ = engine(root, config, clock, service, context, require_history=True)
+    try:
+        clock.advance()
+        await reopened.run_once()
+        assert len(service.calls) == 2
+        assert len(context.sent) == 1
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o777 == 0o664
+    finally:
+        await reopened.close()
+
+
+@run_async
+async def test_linked_directory_opens_same_ledger(tmp_path, unsafe_link):
+    root = tmp_path / "data"
+    root.mkdir()
+    link = tmp_path / "linked"
+    unsafe_link(link, root, directory=True)
+    monitor, *_ = engine(link)
+    await monitor.close()
+    assert (root / "alerts.sqlite3").is_file()
+    reopened, *_ = engine(link, require_history=True)
+    await reopened.close()
+
+
+def test_unc_ledger_is_a_filename_without_uri_authority(monkeypatch):
+    connections = []
+
+    def capture(database, *, uri, timeout):
+        connections.append((database, uri))
+        raise sqlite3.OperationalError("offline")
+
+    monkeypatch.setattr(sqlite3, "connect", capture)
+    path = Path(r"\\server\share\账本 #100%\alerts.sqlite3")
     config = settings()
-    monitor = AlertEngine(config, Service(config, Clock()), Context(), path)
+    monitor = AlertEngine(
+        config, Service(config, Clock()), Context(), path, require_history=True
+    )
+    assert not monitor.storage_available
+    [(database, uri)] = connections
+    parsed = urlsplit(database)
+    assert uri and parsed.scheme == "file" and not parsed.netloc
+    assert unquote(parsed.path) == str(path) and parsed.query == "mode=rw"
+
+
+@pytest.mark.parametrize("invalid", ["corrupt", "version", "empty", "incomplete"])
+def test_unusable_or_missing_history_fails_closed(tmp_path, invalid):
+    path = tmp_path / "alerts.sqlite3"
+    if invalid in ("version", "incomplete"):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute(
+                "PRAGMA user_version=42"
+                if invalid == "version"
+                else "PRAGMA user_version=1"
+            )
+    else:
+        path.write_text("corrupt" if invalid == "corrupt" else "")
+    original = path.read_bytes()
+    config = settings()
+    monitor = AlertEngine(
+        config,
+        Service(config, Clock()),
+        Context(),
+        path,
+        require_history=invalid == "incomplete",
+    )
     assert not monitor.storage_available
     assert monitor.status()["accounts"][0]["status"] == "storage_unavailable"
-    if unsafe == "symlink":
-        assert destination.read_bytes() == original_target
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize("unknown_first", [True, False])

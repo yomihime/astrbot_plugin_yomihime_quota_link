@@ -170,24 +170,20 @@ def entrypoint(monkeypatch):
 def test_storage_warning_keeps_native_error_but_omits_payload(entrypoint, caplog):
     plugin = entrypoint(None, {})
     package = entrypoint.__module__.rpartition(".")[0]
-    from_module = importlib.import_module(f"{package}.quota_link.security.windows.fs")
     config = importlib.import_module(f"{package}.quota_link.config_store")
-    native = from_module.WindowsScanError("root_unavailable")
+    native = PermissionError("SYNTHETIC_PRIVATE_PATH_AND_TOKEN")
     native.winerror = 5
-    native.diagnostic_stage = "open_volume_root"
-    native.args = ("SYNTHETIC_PRIVATE_PATH_AND_TOKEN",)
     try:
         try:
             raise native
-        except ValueError:
+        except OSError:
             raise config.ConfigUnavailable() from None
     except config.ConfigUnavailable as error:
         plugin._warn_storage("read", error)
         plugin._warn_storage("read", error)
     assert caplog.text.count("YQL storage_unavailable") == 1
-    assert "stage=open_volume_root" in caplog.text
+    assert "error=PermissionError" in caplog.text
     assert "winerror=5" in caplog.text
-    assert "code=root_unavailable" in caplog.text
     assert "SYNTHETIC_PRIVATE" not in caplog.text
 
 

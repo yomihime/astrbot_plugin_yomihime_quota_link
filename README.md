@@ -12,7 +12,7 @@ https://github.com/yomihime/astrbot_plugin_yomihime_quota_link
 
 安装并启用插件后，登录 AstrBot Dashboard，打开本插件的「额度查询」页面。插件设置仅展示管理页面启用开关；账户、供应商、全局超时与查询权限都在插件页面管理。只修改语言时，现有查询缓存和冷却状态会保留。
 
-Windows 安装支持使用本地 NTFS 的原生后端，按实际 Win32 接口、文件身份和 ACL 检查数据目录。Docker Desktop、Compose 和 WSL 中的 Linux 后端按容器或发行版内的 UID 和权限检查。每个插件数据目录供一个 AstrBot 实例写入。详见[存储条件](docs/SECURITY.md)。
+插件在 AstrBot 提供的数据目录内保存配置、加密凭据和预警账本。移动实例时请连同插件数据目录一起复制，Docker 环境请持久化该目录。使用过 v0.4.3 外置凭据库的实例会自动迁回。每个插件数据目录供一个 AstrBot 实例写入。详见[存储条件](docs/SECURITY.md)。
 
 **已验证环境**：在 Windows 上用 Python 3.12.12，分别在官方 AstrBot 4.26.8、4.28.0、4.29.1、4.30.0 安装插件并验证管理、查询和预警；另验证了 4.30.0 的 `uv tool` 安装。文件存储还在 Windows Python 3.13.9、3.14.4 和 Debian WSL 中通过了测试。其他环境遇到问题时，欢迎附上 AstrBot、Python、操作系统版本、安装方式和脱敏报错。[反馈兼容性问题](https://github.com/yomihime/astrbot_plugin_yomihime_quota_link/issues)
 
@@ -256,10 +256,10 @@ ruff format --check .
 本地构建需要 Python 3.12+ 和 Node.js 22.12+。先在 pages/frontend 执行 npm ci、npm run typecheck、npm test、npm run build；生成的 pages/00-quota-link 生产资源随插件包提供，不需要目标机器安装 Node.js。构建脚本会检查指定 tag 与 `metadata.yaml` 中的 `version` 完全一致，并生成以 tag 命名的 ZIP；ZIP 根目录直接是插件文件。根目录的 `logo.png` 是 256×256 透明插件图标，也会随包安装。
 
 ```bash
-python scripts/build_plugin.py --tag v0.4.3 --output-dir dist
+python scripts/build_plugin.py --tag v0.4.4 --output-dir dist
 ```
 
-示例产物为 `dist/astrbot_plugin_yomihime_quota_link-v0.4.3.zip`。推送新的 `v*` tag 后，GitHub Actions 会运行代码检查和测试，构建相同的 ZIP，将其上传到该次工作流的 **Artifacts**，并创建附带 ZIP 的 GitHub Release。Release 说明取自 `CHANGELOG.md` 中对应版本的小节。工作流不会自动创建或修改 tag、更新元数据版本。创建 tag 前，请先提交与该 tag 完全一致的 `metadata.yaml` 版本和更新记录。构建通过只表示代码检查与打包通过；已完成的 Grsai 账户积分实测不覆盖海外节点和失败响应语义。
+示例产物为 `dist/astrbot_plugin_yomihime_quota_link-v0.4.4.zip`。推送新的 `v*` tag 后，GitHub Actions 会运行代码检查和测试，构建相同的 ZIP，将其上传到该次工作流的 **Artifacts**，并创建附带 ZIP 的 GitHub Release。Release 说明取自 `CHANGELOG.md` 中对应版本的小节。工作流不会自动创建或修改 tag、更新元数据版本。创建 tag 前，请先提交与该 tag 完全一致的 `metadata.yaml` 版本和更新记录。构建通过只表示代码检查与打包通过；已完成的 Grsai 账户积分实测不覆盖海外节点和失败响应语义。
 
 插件持久化数据应写入 AstrBot 的 `data` 目录，不要写入插件源码目录。
 

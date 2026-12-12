@@ -51,21 +51,6 @@ def unsafe_link(monkeypatch):
             return result
 
         monkeypatch.setattr(Path, "lstat", link_lstat)
-        from quota_link.security.windows import fs
-
-        original_info = fs._get_info
-
-        def reparse_info(native, handle):
-            result = original_info(native, handle)
-            final = native.final_path(handle).casefold()
-            if any(
-                final.endswith("\\" + str(path.relative_to(path.anchor)).casefold())
-                for path in simulated
-            ):
-                result.dwFileAttributes |= fs.FILE_ATTRIBUTE_REPARSE_POINT
-            return result
-
-        monkeypatch.setattr(fs, "_get_info", reparse_info)
         return "simulated-file-symlink"
 
     return create

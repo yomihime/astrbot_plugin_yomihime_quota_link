@@ -44,8 +44,8 @@ class SecretStoreUnavailable(RuntimeError):
 class SecretStore:
     """Small synchronous boundary; call from an async worker for filesystem I/O.
 
-    ``data_root`` must be an existing absolute plugin data directory. New files
-    are private; unsafe existing paths/permissions fail closed without repair.
+    ``data_root`` is an absolute plugin data directory. The host manages access
+    to its files. Storage operations leave existing permissions unchanged.
     ``put`` creates a fresh immutable reference. Persist it only after success;
     callers publish config atomically, then retire replaced refs with ``delete``.
     Config writes are atomic, not cross-process compare-and-swap transactions.
@@ -141,7 +141,7 @@ class SecretStore:
         """Read the non-secret manifest without initializing or requiring a key."""
         with self._lock:
             try:
-                if _CONFIG_NAME not in self._config.entries():
+                if not self._config.exists(_CONFIG_NAME):
                     return None
                 raw = self._config.read(_CONFIG_NAME, _MAX_CONFIG + 1)
                 if len(raw) > _MAX_CONFIG:
@@ -163,23 +163,18 @@ class SecretStore:
         """
         with self._lock:
             try:
-                names = self._history.entries()
-                if names:
+                if self._history.exists(_HISTORY_NAME):
                     if (
-                        set(names) != {_HISTORY_NAME}
-                        or self._history.read(_HISTORY_NAME, len(_HISTORY_PAYLOAD) + 1)
+                        self._history.read(_HISTORY_NAME, len(_HISTORY_PAYLOAD) + 1)
                         != _HISTORY_PAYLOAD
                     ):
                         raise ValueError
                     return True
-                return bool(self._config.entries() or self._files.entries())
+                return self._config.exists(_CONFIG_NAME) or self._files.has_ciphertext()
             except Exception:
                 raise SecretStoreUnavailable() from None
 
     def _mark_config_history(self) -> None:
-        names = self._history.entries()
-        if set(names) - {_HISTORY_NAME}:
-            raise SecretStoreUnavailable()
         try:
             self._history.create(_HISTORY_NAME, _HISTORY_PAYLOAD)
         except ManagedKeyFileError as error:
@@ -210,9 +205,7 @@ class SecretStore:
                 try:
                     authorize()
                 except Exception as error:
-                    # Private POSIX/Windows I/O normalizes OSError/ValueError.
-                    # Carry auth failures through those guards without losing
-                    # their public denial type, then unwrap at this boundary.
+                    # Preserve the caller's denial type through storage error handling.
                     raise _AuthorizationFailure(error) from None
 
         with self._lock:

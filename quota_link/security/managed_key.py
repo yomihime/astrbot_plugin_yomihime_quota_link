@@ -67,13 +67,10 @@ class ManagedKeyProvider:
 
     def _prove_no_manifest_ciphertext(self) -> None:
         """A partial restore may retain refs after losing both key and blobs."""
-        names = self._config.entries()
-        if not names:
-            if self._history.entries():
+        if not self._config.exists("accounts.json"):
+            if self._history.exists("config-published.marker"):
                 raise SecretKeyUnavailable()
             return
-        if set(names) != {"accounts.json"}:
-            raise SecretKeyUnavailable()
         raw = self._config.read("accounts.json", 2 * 1024 * 1024 + 1)
         if len(raw) > 2 * 1024 * 1024:
             raise SecretKeyUnavailable()
@@ -99,23 +96,17 @@ class ManagedKeyProvider:
 
     def get_key(self) -> bytes:
         try:
-            # Membership is intentional. Explicit empty/invalid configuration
-            # must never fall through to a managed key or create a replacement.
             environment_key = (
                 self._environment.get_key()
-                if self._variable_name in os.environ
+                if os.environ.get(self._variable_name)
                 else None
             )
-            names = set(self._keys.entries())
-            if names - {_KEY_NAME, _SELECTION_NAME}:
-                raise SecretKeyUnavailable()
-            if _SELECTION_NAME not in names:
-                # Includes corrupt blobs, unknown files, symlinks and failed
-                # writes: an unknown inventory is never a fresh installation.
-                if self._secrets.entries():
+            if not self._keys.exists(_SELECTION_NAME):
+                # A partial ciphertext write is also evidence of an existing key.
+                if self._secrets.has_ciphertext():
                     raise SecretKeyUnavailable()
                 self._prove_no_manifest_ciphertext()
-                if _KEY_NAME in names:
+                if self._keys.exists(_KEY_NAME):
                     key = self._managed_key(confirm=True)
                     if environment_key is not None and not hmac.compare_digest(
                         key, environment_key

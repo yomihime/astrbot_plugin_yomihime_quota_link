@@ -10,9 +10,12 @@ permissions:
   contents: read
 
 jobs:
-  windows-storage:
-    name: Windows native storage / Python 3.12.12
-    runs-on: windows-latest
+  portable-storage:
+    name: Storage / ${{ matrix.os }} / Python 3.12.12
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -21,11 +24,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install uv
-      - name: Exercise native storage and configuration migration
-        shell: pwsh
-        run: |
-          $scratch = Join-Path $env:USERPROFILE ("yql-storage-" + [guid]::NewGuid())
-          uv run --no-project --python 3.12.12 --with-requirements requirements.txt --with pytest python -m pytest -q tests/test_security_windows_acl.py tests/test_security_storage.py tests/test_host_config_migration.py tests/test_launcher_vault.py tests/test_migration_proof.py --basetemp $scratch
+      - name: Exercise portable storage and configuration migration
+        run: uv run --no-project --python 3.12.12 --with-requirements requirements.txt --with pytest python -m pytest -q tests/test_security_storage.py tests/test_host_config_migration.py tests/test_launcher_vault.py tests/test_config_store.py tests/test_alert_runtime.py
 
   frontend:
     name: Frontend and packaged build
