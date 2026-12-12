@@ -31,25 +31,14 @@ def storage_failure_details(error: BaseException) -> str:
         if module == "builtins" or module.startswith(__package__ + "."):
             details["error"] = type(error).__name__
         if module.startswith(__package__ + ".security."):
-            # Only these plugin-owned exceptions carry native diagnostic labels.
-            for field in (
-                "code",
-                "diagnostic_stage",
-                "diagnostic_reason",
-                "diagnostic_role",
-            ):
+            code = getattr(error, "code", None)
+            if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code):
+                details["code"] = code
+        if isinstance(error, OSError):
+            for field in ("errno", "winerror"):
                 value = getattr(error, field, None)
-                if isinstance(value, str) and re.fullmatch(
-                    r"[a-z][a-z0-9_]{0,63}", value
-                ):
-                    details[field.removeprefix("diagnostic_")] = value
-            for field in ("depth", "access_mask"):
-                value = getattr(error, field, None)
-                if type(value) is int and 0 <= value <= 0xFFFFFFFF:
-                    details[field] = hex(value) if field == "access_mask" else value
-        winerror = getattr(error, "winerror", None)
-        if type(winerror) is int and 0 <= winerror <= 0xFFFFFFFF:
-            details["winerror"] = winerror
+                if type(value) is int:
+                    details[field] = value
         # Storage wrappers deliberately use 'from None' for public API errors.
         error = error.__cause__ or error.__context__
     return (

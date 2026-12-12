@@ -33,11 +33,11 @@ npm test
 npm run build
 ```
 
-卡片回归需要完整的固定 Noto 字体：将 `QUOTA_TEST_FONT` 指向已通过大小与 SHA256 校验的 `NotoSansCJKsc-Regular.otf`，设置 `QUOTA_REQUIRE_TEST_FONT=1` 后运行测试。字体常量见 `quota_link/presentation/font.py`。依赖矩阵覆盖 Pillow 10.0.0、12.3.0 和 13.0.0。Pillow 10 的回归组合使用 httpx 0.28.0 和 cryptography 44.0.3；`tests/fixtures/host-pillow13.txt` 模拟宿主保护三个已安装版本。Windows 作业使用 Python 3.12.12 执行原生存储和迁移测试。
+卡片回归需要完整的固定 Noto 字体：将 `QUOTA_TEST_FONT` 指向已通过大小与 SHA256 校验的 `NotoSansCJKsc-Regular.otf`，设置 `QUOTA_REQUIRE_TEST_FONT=1` 后运行测试。字体常量见 `quota_link/presentation/font.py`。依赖矩阵覆盖 Pillow 10.0.0、12.3.0 和 13.0.0。Pillow 10 的回归组合使用 httpx 0.28.0 和 cryptography 44.0.3；`tests/fixtures/host-pillow13.txt` 模拟宿主保护三个已安装版本。Windows 与 macOS 作业使用 Python 3.12.12 执行存储、迁移和预警回归。
 
 完整回归还需将 `QUOTA_TEST_ASTRBOT_SOURCE` 指向独立的 AstrBot 4.29.1 源码夹具，固定提交为 `dffe922773725e9c178392c423676ad65044748c`；依赖与准备步骤见 [兼容性工作流](.github/workflows/dependency-compatibility.yml)。夹具须保留上游 LF 字节，打包链测试会校验 SDK 原始文件 SHA256；Windows 自动转换为 CRLF 会导致校验失败。新建夹具 checkout 时可使用命令级 `core.autocrlf=false`，不改全局 Git 配置或测试哈希。
 
-Windows 离线测试建议设置 `PYTHONUTF8=1`。安全存储测试会检查临时目录及其祖先的原生所有者与可写权限；默认 Temp 或项目路径不符合安全条件时，用 pytest `--basetemp` 指定受信任祖先下一个尚不存在的专用合成测试目录。记录原路径的拒绝证据及新路径的检查结果，保留测试断言和现有 ACL。
+Windows 离线测试建议设置 `PYTHONUTF8=1`。存储回归使用临时目录和合成凭据，覆盖共享目录、目录链接、凭据加密、实例迁移和预警账本恢复。
 
 新增平台适配器或监控逻辑时，请同时补充对应的测试和 README 文档。
 

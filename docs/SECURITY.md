@@ -15,19 +15,17 @@
 - `state/config-published.marker`：不可变的配置发布历史标记，丢失 manifest 时阻止重新启用残留旧明文。
 - `keys/master.key`、`keys/selection.json`：私有托管主密钥及固定选择记录。已有选择不自动轮换或重置。
 
-可在首次使用前设置 `QUOTA_LINK_SECRET_KEY`，值为严格 Base64 编码的 32 字节随机主密钥。缺失或错误的已选环境密钥、显式空值、错误格式、错误密钥、丢失密钥或损坏密文均失败关闭。已存在密文或持久引用时绝不自动生成替代密钥。不要把 Game Link 的密钥、文件或真实凭据复制到 Quota；两者 namespace、AAD、引用和 schema 独立。
+可在首次使用前设置 `QUOTA_LINK_SECRET_KEY`，值为严格 Base64 编码的 32 字节随机主密钥。空字符串视作未提供。缺失或错误的已选环境密钥、错误格式、错误密钥、丢失密钥或损坏密文均失败关闭。已存在密文或持久引用时绝不自动生成替代密钥。不要把 Game Link 的密钥、文件或真实凭据复制到 Quota；两者 namespace、AAD、引用和 schema 独立。
 
 备份必须同时保留配置、密文以及对应密钥/外部密钥来源，并保护备份访问权限。仅恢复配置或仅恢复密文不能恢复凭据。当前不提供主密钥重置/轮换按钮；丢失后应先恢复匹配备份，不要删除密钥文件试图“修复”。
 
-POSIX 后端以宿主进程的有效 UID 检查数据目录的所有者与权限，以打开的目录描述符核验路径身份。私有子目录创建为 0700，文件创建为 0600，凭据文件必须只有一个硬链接。容器挂载卷应提供相应的权限、原子替换和持久化语义。
+Windows、Linux、macOS 和容器共用 Python 文件接口。插件会在宿主提供的数据目录中读取配置和加密凭据。新文件按平台支持的方式请求私有权限。保存配置时，插件先写入同目录临时文件，再以原子替换发布。预警使用 SQLite，挂载卷或网络共享需支持 SQLite 的锁和事务。每份数据由一个实例写入。
 
-Windows 后端使用本地 NTFS 的卷与文件 ID、原生句柄、重解析点检查及 ACL 验证。启动时按实际 Win32 函数和 ctypes 布局判断可用性，Windows 构建号、Python 补丁版本和处理器型号均不参与筛选。数据目录或祖先允许非受信用户替换路径、文件系统无法提供所需身份信息时，插件会报告存储不可用。日常读写会校验既有文件权限。
+### 从 Windows Launcher v0.4.3 私有库升级
 
-### 移动 Windows Launcher 实例
+使用过外置凭据库的实例，首次升级会把最新配置、已引用的密文、密钥选择记录和预警账本复制到插件数据目录下的 `quota-store`。插件会验证密文，并用 SQLite 备份接口复制账本，再一次性启用新目录。原始副本保留在 `%USERPROFILE%\.yomihime-quota-link`。若复制失败，日志会提示延后导入，插件继续使用旧库，下次启动重试。
 
-如果移动了整个 `.astrbot_launcher` 目录，并保留了实例 UUID，插件会先识别该实例已有的私有存储。新位置符合原有 NTFS 安全检查时，可继续使用实例内的存储。如果新路径权限较宽，并且运行用户的原始 `%USERPROFILE%\.astrbot_launcher` 下还保留着同一实例，插件可以自动核对两份配置和凭据文件。只有文件一致、原副本通过私有存储校验、凭据密文能够验证时，才将原副本发布到 `%USERPROFILE%\.yomihime-quota-link\<实例路径摘要>\current`。启动账户必须有权访问这两个位置。
-
-启用私有目录后，该目录保存此实例后续的配置和凭据变更。备份时请将其与实例目录一起备份。若迁移导致主密钥或密文文件继承了向其他账户开放读取的权限，插件会先逐一核对可信原件、内容和所有者。对符合条件的文件，它使用已验证的文件句柄恢复私有 DACL，随后重新校验。此操作仅作用于插件自己的主密钥和凭据密文文件。历史访问情况无法由 ACL 判断；如果不受信账户曾有机会访问密钥与密文，建议在供应商处轮换对应凭据。文件身份、原件、权限或已发布状态无法核实时，插件在 AstrBot 日志记录原因。预警历史独立核验。插件比对当前实例与旧副本的 `alerts.sqlite3`，确认内容相同、没有未处理的 SQLite 旁文件且数据库完整，再将已有账本发布到私有目录。后续预警更新这份私有账本。历史不一致时只暂停预警，配置仍可单独恢复。
+迁移完成后，移动或备份整个插件数据目录即可带走配置和发送记录。首次升级前若已移动实例，插件可用旧托管主密钥匹配唯一的外置副本。使用外部环境密钥时，请在新环境中提供同一密钥。
 
 ## 管理边界
 
@@ -53,13 +51,13 @@ Windows 后端使用本地 NTFS 的卷与文件 ID、原生句柄、重解析点
 
 移植来源：[Game Link cf755ed4ac455e8be48a9b99c285078cdb696510](https://github.com/yomihime/astrbot_plugin_yomihime_game_link/tree/cf755ed4ac455e8be48a9b99c285078cdb696510)。两项目均 AGPL-3.0；保留源文件注释与许可证，前端依赖许可证随生产资源打包。
 
-- `infrastructure/secret_codec.py`、`key_provider.py`、`managed_key_file.py`、`windows/*`：真实实现的移植/适配。
+- `infrastructure/secret_codec.py`、`key_provider.py`、`managed_key_file.py`：真实实现的移植/适配。
 - `managed_key_manager.py`、`secret_store.py`：保留已证明空库初始化、独立密文引用和不自动重建密钥原则，抽取 Quota 所需最小文件存储；不移植模块 SDK、业务运行时、SQLite 全框架或 Game Link 数据。
 - `adapters/astrbot/web_admin.py`、`admin_pages.py`：移植宿主 verifier 与请求 fence 逻辑。
 - `pages/frontend/src/ui/*`、shell/tokens/confirmation：复用 Oil Vue/Naive UI 组件和视觉语言，Quota 页面仅承载额度配置。
 
 插件依赖原生插件页面、路由注册和可验证的 Dashboard 会话。无法核实会话时管理请求会被拒绝。管理页测试以固定宿主源码验证 verifier、中间件、插件 API 调度和配置规范化，另有从候选 ZIP 导入插件的合成预警回归。[Dashboard 回归基准](https://github.com/AstrBotDevs/AstrBot/tree/dffe922773725e9c178392c423676ad65044748c)
 
-原生 Windows I/O 已在隔离合成目录执行离线全量回归，覆盖安全存储与原生拒绝路径。测试目录及祖先仍须通过正常所有者与权限检查；目录不受信时记录环境失败，使用符合条件的新测试目录复验，不修改现有 ACL 或放宽安全判断。字体、SDK 固定哈希与 Windows 夹具准备见 [开发指南](../CONTRIBUTING.md)。
+字体、SDK 固定哈希与 Windows 夹具准备见 [开发指南](../CONTRIBUTING.md)。
 
 管理页的生产 bundle 已在本地 Chromium 配合合成宿主桥检查四语、明暗主题、17 个预设及 GLM 地区分支，覆盖 320–1440px、长名称、凭据表单和图标失败回退；卡片使用生产渲染器与固定字体。当前供应商扩充分支未安装到真实用户 Host，新增供应商生产响应、实际密钥权限和真实消息投递尚未验证；网关分支也可能随上游版本变化。接口来源和覆盖边界见 [供应商来源](PROVIDER-SOURCES.md)，图标许可与商标边界见 [图标来源](PROVIDER-LOGOS.md)。

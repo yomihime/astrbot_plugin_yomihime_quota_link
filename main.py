@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -143,7 +142,7 @@ def _alert_message_chain(mentions, text):
     "astrbot_plugin_yomihime_quota_link",
     "yomihime",
     "如月怜的额度连结：多平台 AI API 余额 / 用量监控。",
-    "0.4.3",
+    "0.4.4",
 )
 class YomihimeQuotaLink(Star):
     """Monitor balances and usage across AI API providers."""
@@ -211,18 +210,15 @@ class YomihimeQuotaLink(Star):
 
             from .quota_link.config_store import ConfigStore
             from .quota_link.security import SecretStore
+            from .quota_link.security.launcher_vault import storage_paths
 
             try:
                 root = Path(
                     StarTools.get_data_dir("astrbot_plugin_yomihime_quota_link")
                 )
-                vault_root = root
-                if os.name == "nt":
-                    from .quota_link.security.windows.launcher_vault import (
-                        resolve_launcher_vault,
-                    )
-
-                    vault_root = await asyncio.to_thread(resolve_launcher_vault, root)
+                vault_root, self._alert_root = await asyncio.to_thread(
+                    storage_paths, root
+                )
                 self._require_alert_history = vault_root != root
                 self._config_store = ConfigStore(
                     SecretStore(vault_root),
@@ -233,8 +229,8 @@ class YomihimeQuotaLink(Star):
                 raw = self._config_store.runtime_config()
                 self._storage_failed = False
                 self._last_storage_warnings.clear()
-                if self._require_alert_history:
-                    logger.info("YQL private Launcher configuration vault active")
+                if self._require_alert_history and vault_root == self._alert_root:
+                    logger.info("YQL portable Launcher storage active")
             except Exception as error:
                 # A failed vault must never reactivate old plaintext secrets.
                 self._warn_storage("initialize", error)
@@ -242,19 +238,6 @@ class YomihimeQuotaLink(Star):
                 raw = {}
         self._build_runtime(raw)
         if root is not None and not self._storage_failed:
-            if self._require_alert_history:
-                from .quota_link.security.windows.launcher_vault import (
-                    resolve_launcher_alert_root,
-                )
-
-                try:
-                    self._alert_root = await asyncio.to_thread(
-                        resolve_launcher_alert_root, root, vault_root
-                    )
-                except Exception as error:
-                    self._warn_storage("alert_history", error)
-            else:
-                self._alert_root = root
             self._start_alerts()
         if self._context is not None and self.config.get("enable_admin_page", True):
             from astrbot.api.web import json_response, request

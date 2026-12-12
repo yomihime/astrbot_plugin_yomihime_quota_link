@@ -62,8 +62,8 @@ def test_host_protected_dependencies_are_accepted_by_source_and_archive(tmp_path
         assert protected.operator == "=="
         assert protected.version in declared[name].specifier, name
     with zipfile.ZipFile(build(metadata_value("version"), tmp_path)) as archive:
-        archived = archive.read("requirements.txt").decode("utf-8")
-    assert archived == (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        archived = archive.read("requirements.txt")
+    assert archived == (ROOT / "requirements.txt").read_bytes()
 
 
 def test_required_font_gate_cannot_silently_skip(monkeypatch):

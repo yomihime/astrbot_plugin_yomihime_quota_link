@@ -1,5 +1,5 @@
 # Adapted from Game Link cf755ed4ac455e8be48a9b99c285078cdb696510 (AGPL-3.0).
-"""Bounded errors shared with the extracted native key-file guards."""
+"""Public error codes for credential and configuration file operations."""
 
 
 class ManagedKeyFileError(RuntimeError):
